@@ -1,7 +1,7 @@
 from src.vlm import VLM
 
-import torch
-from transformers import CLIPSegProcessor, CLIPSegForImageSegmentation
+# import torch
+# from transformers import CLIPSegProcessor, CLIPSegForImageSegmentation
 import matplotlib.pyplot as plt
 import numpy as np
 import cv2 as cv
@@ -11,42 +11,161 @@ from lang_sam import LangSAM
 from io import BytesIO
 import skimage.measure as sim
 import skimage.transform as sit
-import re
-import os
-import threading
 import textwrap
 
 
-def save_image(image_path: str, image_data):
-    cv.imwrite(image_path, image_data)
-
-
-def parse_vlm_output(text):
-    text = text.strip().replace("-", "")
-    text_list = text.split("\n")
-    text_list = [text.strip() for text in text_list]
-
-    return text_list
+# def save_image(image_path: str, image_data):
+#     cv.imwrite(image_path, image_data)
 
 
 class Perception:
-    def __init__(self):
-        self.vlm_name = "llava-phi3:latest" #"OpenGVLab/Mini-InternVL-Chat-2B-V1-5"
-        self.seg_model_name = "language-segment-anything" #"CIDAS/clipseg-rd64-refined"
-        self.pictures_folder_path = os.path.join(
-            os.path.dirname(os.path.dirname(__file__)), "pictures"
-        )
-        self.seg_result_image_path = os.path.join(
-            self.pictures_folder_path, "seg_result.png"
-        )  # Result of the centroid segmentation
-        self.plot_image_path = os.path.join(self.pictures_folder_path, "plot.png")
+    def __init__(self, vlm_name: str, vlm_provider: str):
+        self.vlm_name = vlm_name
+        self.vlm_provider = vlm_provider
+        if vlm_provider != "Ollama":
+            raise NotImplementedError(
+                f"VLM provider {vlm_provider} not implemented yet, only Ollama is supported."
+            )
+        self.seg_model_name = "language-segment-anything"
 
         self.environment_description_list = []  # ["figurine", "cup", "table"]
         self.centers_location = []  # [(x1,y1,z1), (x2,y2,z2), (x3,y3,z3)]
         self.environment_pos = (
             {}
         )  # {'figurine':[x1,y1,z1], 'cup':[x2,y2,z2], 'table':[x3,y3,z3]}
+        self.mask_opacity = 0.1
+
         self.image = None
+        self.frame_with_masks_and_centers = None
+
+        # Tracker dictionary
+        self.trackers = {}  # key: label, value: cv2.TrackerMIL instance
+        self.bboxes = {}    # key: label, value: latest bbox
+
+    def initialize_trackers(self, frame):
+        """
+        Initialize MIL trackers for all detected objects after segmentation.
+        """
+        self.trackers = {}
+
+        frame_np = np.array(frame.convert("RGB"))
+        # We need the original masks to compute accurate bounding boxes
+        for label, center, bbox in zip(self.environment_description_list, self.centers_location, self.bboxes.values()):
+            # bbox is [x0, y0, x1, y1] from segmentation
+            x0, y0, x1, y1 = map(int, bbox)
+            w = x1 - x0
+            h = y1 - y0
+            tracker_bbox = (x0, y0, w, h)
+
+            tracker = cv.TrackerCSRT_create()
+            tracker.init(frame_np, tracker_bbox)
+            self.trackers[label] = tracker
+            self.bboxes[label] = tracker_bbox
+
+    def update_trackers(self, frame):
+        """
+        Update MIL trackers for the current frame.
+        Updates centers_location and frame_with_masks_and_centers.
+        """
+        frame_PIL = Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))
+        frame_np = np.array(frame_PIL.convert("RGB"))
+        new_centers = []
+        new_bboxes = []
+        labels_to_remove = []
+
+        for label, tracker in self.trackers.items():
+            success, bbox = tracker.update(frame_np)
+            if not success:
+                print(f"Tracking failed for {label}, removing.")
+                labels_to_remove.append(label)
+                continue
+
+            x, y, w, h = bbox
+            cx = x + w / 2
+            cy = y + h / 2
+            new_centers.append([cx, cy, 0])
+            new_bboxes.append([x, y, x + w, y + h])
+            self.bboxes[label] = [x, y, x + w, y + h]
+
+        # Remove lost trackers
+        for label in labels_to_remove:
+            del self.trackers[label]
+            del self.bboxes[label]
+            self.environment_description_list.remove(label)
+
+        # Update centers and environment_pos
+        self.centers_location = new_centers
+        self.environment_pos = {
+            label: list(center) for label, center in zip(self.environment_description_list, new_centers)
+        }
+
+        # Build frame visualization with updated bounding boxes
+        masks = []
+        for bbox in new_bboxes:
+            mask = np.zeros(frame_np.shape[:2], dtype=np.uint8)
+            x0, y0, x1, y1 = map(int, bbox)
+            mask[y0:y1, x0:x1] = 255
+            masks.append(mask)
+
+        self.build_frame_with_masks_and_centers(frame_np, masks, new_centers, self.environment_description_list)
+        return self.environment_description_list, cv.cvtColor(self.frame_with_masks_and_centers, cv.COLOR_RGB2BGR)
+
+
+    def build_frame_with_masks_and_centers(self, original_frame, masks, centers, labels):
+        """
+        Combine original frame + yellow semi-transparent masks + red centroids with labels.
+        """
+        # Ensure frame is BGR uint8
+        frame = original_frame.copy()
+        if frame.dtype != np.uint8:
+            frame = (frame * 255).astype(np.uint8)
+        if frame.shape[2] == 3:
+            # If this was in RGB (from PIL), convert to BGR
+            frame = cv.cvtColor(frame, cv.COLOR_RGB2BGR)
+
+        # Create an overlay for mask blending
+        overlay = frame.copy()
+        mask_color = (0, 255, 255)  # yellow in BGR
+
+        for mask in masks:
+            if mask is None:
+                continue
+
+            # Ensure mask is binary uint8
+            if mask.max() <= 1.0:
+                mask = (mask * 255).astype(np.uint8)
+            mask_bin = (mask > 127).astype(np.uint8)
+
+            # Colorize the mask and overlay it
+            colored_mask = np.zeros_like(frame, dtype=np.uint8)
+            colored_mask[:, :] = mask_color
+            overlay = np.where(mask_bin[..., None].astype(bool), colored_mask, overlay)
+
+        # Blend the overlay and the original frame
+        blended = cv.addWeighted(frame, 1 - self.mask_opacity, overlay, self.mask_opacity, 0)
+
+        for bbox, label in zip(self.bboxes.values(), self.environment_description_list):
+            x0, y0, x1, y1 = map(int, bbox)
+            cv.rectangle(blended, (x0, y0), (x1, y1), (0, 255, 255), 2)  # yellow box
+
+        # Draw centroids and labels
+        for (x, y, _), label in zip(centers, labels):
+            x, y = int(x), int(y)
+            cv.circle(blended, (x, y), 6, (0, 0, 255), -1)  # red dot
+            cv.putText(
+                blended,
+                label,
+                (x + 10, y - 10),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (0, 0, 255),
+                2,
+                cv.LINE_AA,
+            )
+
+        # Save result (keep as RGB for consistency with self.image)
+        self.frame_with_masks_and_centers = blended
+
 
     def centroid_segmentation(self, map):
         """
@@ -65,7 +184,6 @@ class Perception:
             return None, None
 
         # find the region with the highest median value
-
         median, best_region = -1, None
         for region in regions:
             values = im_resized[region.coords[:, 0], region.coords[:, 1]]
@@ -88,7 +206,6 @@ class Perception:
         bbox = [bbox[1], bbox[0], bbox[3], bbox[2]]
 
         return centroid, bbox
-        # return centroid
 
     def segmentation(self):
         print(f"Run Image Segmentation model {self.seg_model_name}")
@@ -101,25 +218,23 @@ class Perception:
 
         imgs_seg = []
         centers  = []
+        bboxes   = []  # store bounding boxes from segmentation
         not_found = []
 
         # Loop over each prompt individually
         for i, prompt in enumerate(self.environment_description_list):
-            # print(f"Prompt: {prompt}")
-            # start = time.time()
             result = model.predict([image_pil], [prompt])[0]
-            # elapsed = time.time() - start
-            # print(f"  Inference time = {elapsed:.3f}s")
 
             # Take only the highest‑confidence mask
             masks  = result["masks"]
             scores = result["scores"]
+            if scores is None or np.size(scores) == 0 or masks is None or len(masks) == 0:
+                print(f"No segmentation found for '{prompt}', skipping.")
+                not_found.append(prompt)
+                continue
+
             best_idx = int(np.argmax(scores))
             best_mask = (masks[best_idx].astype(np.uint8) * 255)
-
-            # Save raw mask
-            out_path = os.path.join(self.pictures_folder_path, f"prediction_{i}.png")
-            threading.Thread(target=save_image, args=(out_path, best_mask)).start()
 
             # Compute centroid & bbox
             center, bbox = self.centroid_segmentation(best_mask)
@@ -129,6 +244,7 @@ class Perception:
 
             # Store 2D center + dummy Z=0
             centers.append([center[0], center[1], 0])
+            bboxes.append(bbox)  # save bbox for tracker initialization
 
             # Draw box+center on mask for visualization
             vis = best_mask.copy()
@@ -142,190 +258,53 @@ class Perception:
             print(f"Object: {nf} not found, removing from descriptions")
             self.environment_description_list.remove(nf)
 
-        # Rescale centers back to original image dimensions
+        if not centers:
+            return []
+
+        # Rescale centers and bboxes back to original image dimensions
         orig_w, orig_h = self.image.size
         mask_h, mask_w = (imgs_seg[0].shape[:2] if imgs_seg else (1,1))
-        for c in centers:
+        for i, c in enumerate(centers):
             c[0] = c[0] * orig_w / mask_w
             c[1] = c[1] * orig_h / mask_h
+            # Scale bounding boxes
+            x0, y0, x1, y1 = bboxes[i]
+            bboxes[i] = [
+                x0 * orig_w / mask_w,
+                y0 * orig_h / mask_h,
+                x1 * orig_w / mask_w,
+                y1 * orig_h / mask_h,
+            ]
+
+        # Save bounding boxes for tracker initialization
+        self.bboxes = {label: bbox for label, bbox in zip(self.environment_description_list, bboxes)}
 
         # Draw final centers on a copy of the original
         final_img = image_np.copy()
         for x, y, _ in centers:
             cv.circle(final_img, (int(x), int(y)), 20, (255, 0, 0), -1)
 
-        # Spawn your plotting thread
-        threading.Thread(target=self.generate_plot, args=(imgs_seg, final_img)).start()
+        # Build composite frame with masks and centers
+        self.build_frame_with_masks_and_centers(image_np, imgs_seg, centers, self.environment_description_list)
 
+        # Save centers
+        self.centers_location = centers
         return centers
 
-    def segmentationClipSeg(self):
-        # Load model
-        print(f"Run Image Segmentation model {self.seg_model_name}")
-        processor = CLIPSegProcessor.from_pretrained(self.seg_model_name)
-        model = CLIPSegForImageSegmentation.from_pretrained(self.seg_model_name)
-
-        # Prepare image & texts for model
-        inputs = processor(
-            text=self.environment_description_list,
-            images=[self.image] * len(self.environment_description_list),
-            padding="max_length",
-            return_tensors="pt",
-        )
-
-        # Forward pass and visualize the predictions of the model
-        # Predict
-        with torch.no_grad():
-            outputs = model(**inputs)
-
-        preds = outputs.logits.unsqueeze(1)
-
-        imgs_seg = []
-        centers = []
-        environment_not_found = (
-            []
-        )  # List of indexes of objects that were not found in the segmentation
-
-        # # Compute center and bounding box + Visualize each object
-        for i in range(len(self.environment_description_list)):
-
-            # Convert tensor to int8 image
-            img_array = torch.sigmoid(preds[i][0]).cpu().numpy()
-            img_array = (img_array * 255).astype(np.uint8)
-
-            # Save the image in a thread using OpenCV
-            img_path = os.path.join(self.pictures_folder_path, f"prediction_{i}.jpg")
-            thread = threading.Thread(target=save_image, args=(img_path, img_array))
-            thread.start()
-
-            # Compute bounding box and centroids
-            center, bbox = self.centroid_segmentation(img_array)
-
-            # If no center or bbox is found, remove the object
-            if center is None or bbox is None:
-                environment_not_found.append(self.environment_description_list[i])
-                continue
-
-            min_x, min_y, max_x, max_y = bbox
-            min_x, min_y, max_x, max_y = int(min_x), int(min_y), int(max_x), int(max_y)
-
-            center_x, center_y = center
-            # For the moment we fix the Z manually (no depth with camera)
-            center_z = 0
-            centers.append([center_x, center_y, center_z])
-
-            # Set up to visualize bounding box and its center
-            cv.rectangle(img_array, (min_x, min_y), (max_x, max_y), (255, 255, 255), 3)
-            cv.circle(
-                img_array,
-                (int(center_x), int(center_y)),
-                radius=5,
-                color=(255, 255, 255),
-                thickness=-1,
-            )
-            imgs_seg.append(img_array)
-
-        # Remove objects that were not found in the segmentation
-        for item in environment_not_found:
-            print(
-                f"Object: {item} not found, removing it from the environment description list"
-            )
-            self.environment_description_list.remove(item)
-
-        image_shape = self.image.size[:2]
-        resized_shape = img_array.shape[:2]
-        for i in range(len(centers)):
-            x, y, _ = centers[i]
-            centers[i][0] = x * image_shape[0] / resized_shape[0]
-            centers[i][1] = y * image_shape[1] / resized_shape[1]
-        img_array = np.array(self.image)
-        for c in centers:
-            cv.circle(
-                img_array,
-                (int(c[0]), int(c[1])),
-                radius=20,
-                color=(255, 0, 0),
-                thickness=-1,
-            )
-
-        # Show plot
-        thread_plot = threading.Thread(
-            target=self.generate_plot, args=(imgs_seg, img_array)
-        )
-        thread_plot.start()
-
-        return centers
-
-    def generate_plot(self, imgs_seg, result_img):
-        num_plots = len(imgs_seg) + 2
-
-        # Create a single figure with subplots
-        fig, ax = plt.subplots(1, num_plots, figsize=(14, 5))
-
-        # Adjust the vertical position of the title
-        fig.suptitle(
-            "Image captured and segmentation results based on the VLM outputs",
-            fontsize=16,
-            y=0.92,
-        )
-
-        # Turn off axis for all subplots
-        for a in ax:
-            a.axis("off")
-
-        # Display the base image in the first subplot
-        ax[0].imshow(self.image)
-        ax[0].set_title("Base Image", fontsize=14)
-
-        # Display the result image in the last subplot
-        ax[num_plots - 1].imshow(result_img)
-        ax[num_plots - 1].set_title("Result image with centroids", fontsize=14)
-
-        # Display each segmented image and add text below
-        for i, img in enumerate(imgs_seg):
-            ax[i + 1].imshow(img)
-            ax[i + 1].set_title(f"Segment {i + 1}", fontsize=14)
-            ax[i + 1].axis("off")
-
-            # Create a text annotation below the image
-            text = self.environment_description_list[i]
-            wrapped_text = textwrap.fill(text, width=30)
-            ax[i + 1].annotate(
-                wrapped_text,
-                xy=(0.5, -0.1),  # Position of the text below the image
-                xycoords="axes fraction",
-                fontsize=10,
-                ha="center",
-                va="top",
-                bbox=dict(facecolor="black", alpha=0.7, edgecolor="none"),
-                color="white",
-            )
-
-        # Manually adjust subplot parameters to reduce blank space
-        plt.subplots_adjust(
-            left=0.05, right=0.95, top=0.85, bottom=0.2
-        )  # Adjust margins to minimize blank space
-
-        # Save the plot with tight bounding box to avoid excess white space
-        plt.savefig(self.plot_image_path, bbox_inches="tight", pad_inches=0.1)
-        plt.show()
-        plt.close()
 
     def run(self, image):
-        image_rgb = Image.fromarray(cv.cvtColor(image, cv.COLOR_BGR2RGB))
-        self.image = Image.fromarray(image)
+        # Convert BGR (OpenCV) to RGB
+        self.image = Image.fromarray(cv.cvtColor(image, cv.COLOR_BGR2RGB))
 
-        # Convert to base64 string without saving
+        # Convert to base64 string
         buffered = BytesIO()
-        self.image.save(buffered, format="JPEG")  # or PNG
+        self.image.save(buffered, format="JPEG")
         ollama_image = base64.b64encode(buffered.getvalue()).decode("utf-8")
-        self.image = image_rgb
+
         # VLM
         print("Starting VLM")
         vlm = VLM(self.vlm_name, ollama_image)
-        vlm_output = vlm.run()
-        torch.cuda.empty_cache()
-        self.environment_description_list = parse_vlm_output(vlm_output)
+        self.environment_description_list = vlm.run_and_parse()
 
         # Segmentation
         print("Starting Segmentation")
@@ -336,5 +315,6 @@ class Perception:
                 self.environment_description_list, self.centers_location
             )
         }
-
-        return self.environment_description_list
+        # Initialize trackers
+        self.initialize_trackers(self.image)
+        return self.environment_description_list, vlm.raw_output, cv.cvtColor(self.frame_with_masks_and_centers, cv.COLOR_RGB2BGR)
