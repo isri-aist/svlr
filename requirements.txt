@@ -20,3 +20,4 @@ sentencepiece
 matplotlib
 opencv-python
 scikit-image
+requests
