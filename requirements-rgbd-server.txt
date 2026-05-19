@@ -1,5 +1,0 @@
-# Optional dependencies for realsense_rgbd_webserver.py.
-# Install these on the machine that physically owns the RealSense camera.
-fastapi
-uvicorn
-pyrealsense2
