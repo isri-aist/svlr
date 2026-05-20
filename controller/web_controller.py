@@ -2,17 +2,17 @@ import json
 
 import requests
 
-from controller.controller import CameraFrame, LocalVideoFrameSource, RobotController
-from src.web_rgbd_camera import WebRGBDCamera
+from controller.camera import CameraFrame, RemoteRGBDFrameSource, create_local_frame_source
+from controller.controller import RobotController
 
 
 class WebRobotController(RobotController):
     """
     HTTP client that mirrors the ROS2 node interface.
 
-    The camera stream is also owned by the controller layer:
-    - local camera device when use_camera_without_ros=True
-    - REST RGB-D endpoint otherwise
+    The camera stream is owned by the controller layer:
+    - local camera source when use_local_camera=True
+    - REST /camera/rgbd endpoint otherwise
     """
 
     def __init__(
@@ -21,7 +21,9 @@ class WebRobotController(RobotController):
         camera_device: str = "/dev/video0",
         camera_width: int = 640,
         camera_height: int = 480,
-        use_camera_without_ros: bool = False,
+        use_local_camera: bool = False,
+        use_depth_camera: bool = False,
+        realsense_serial: str = "",
         remote_rgbd_server: str = "",
         remote_rgbd_timeout: float = 10.0,
         remote_rgbd_min_interval: float = 0.12,
@@ -29,17 +31,19 @@ class WebRobotController(RobotController):
         self.base_url = base_url.rstrip("/")
         self._end_action = False
 
-        if use_camera_without_ros:
-            self.camera_source = LocalVideoFrameSource(
+        if use_local_camera:
+            self.camera_source = create_local_frame_source(
                 camera_device=camera_device,
                 width=camera_width,
                 height=camera_height,
+                use_depth_camera=use_depth_camera,
+                realsense_serial=realsense_serial,
             )
         else:
             rgbd_url = str(remote_rgbd_server or "").strip()
             if not rgbd_url:
                 rgbd_url = f"{self.base_url}/camera/rgbd"
-            self.camera_source = WebRGBDCamera(
+            self.camera_source = RemoteRGBDFrameSource(
                 url=rgbd_url,
                 timeout=remote_rgbd_timeout,
                 min_interval_s=remote_rgbd_min_interval,
@@ -104,24 +108,8 @@ class WebRobotController(RobotController):
             print(f"Failed to send action: {e}")
 
     def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
-        result = self.camera_source.read()
-        if isinstance(result, CameraFrame):
-            return result
-
-        # WebRGBDCamera returns the OpenCV-compatible (ok, color_bgr) pair.
-        ok, color_bgr = result
-        if not ok or color_bgr is None:
-            return CameraFrame()
-        return CameraFrame(
-            color_bgr=color_bgr,
-            depth_image_m=getattr(self.camera_source, "depth_image_m", None),
-            depth_frame=getattr(self.camera_source, "depth_frame", None),
-            intrinsics=getattr(self.camera_source, "intrinsics", None),
-            camera_name=getattr(self.camera_source, "camera_name", "remote_rgbd"),
-        )
+        return self.camera_source.read()
 
     def close(self) -> None:
         if hasattr(self.camera_source, "close"):
             self.camera_source.close()
-        elif hasattr(self.camera_source, "stop"):
-            self.camera_source.stop()

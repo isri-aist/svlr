@@ -1,83 +1,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 import time
 
-import cv2
+from controller.camera import CameraFrame
 
 if TYPE_CHECKING:
     from control_loop import ControlLoop
-
-
-@dataclass
-class CameraFrame:
-    """Common camera payload returned by every RobotController.
-
-    color_bgr keeps the existing SVLR/OpenCV convention. Depth is optional
-    because local RGB webcams and ROS RGB topics may not provide it.
-    """
-
-    color_bgr: Any | None = None
-    depth_image_m: Any | None = None
-    depth_frame: Any | None = None
-    intrinsics: Any | None = None
-    camera_name: str = ""
-
-
-class LocalVideoFrameSource:
-    """Small lazy OpenCV camera wrapper shared by all controllers."""
-
-    def __init__(self, camera_device="/dev/video0", width=640, height=480):
-        self.camera_device = camera_device
-        self.width = int(width) if width else None
-        self.height = int(height) if height else None
-        self._cap = None
-
-    def _open(self):
-        if self._cap is not None:
-            return
-        self._cap = cv2.VideoCapture(self.camera_device)
-        if self.width:
-            self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-        if self.height:
-            self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-        if not self._cap.isOpened():
-            print(f"Failed to open local camera device: {self.camera_device}")
-
-    def read(self) -> CameraFrame:
-        self._open()
-        if self._cap is None or not self._cap.isOpened():
-            return CameraFrame(camera_name=str(self.camera_device))
-        ok, frame = self._cap.read()
-        if not ok or frame is None:
-            return CameraFrame(camera_name=str(self.camera_device))
-        return CameraFrame(color_bgr=frame, camera_name=str(self.camera_device))
-
-    def close(self):
-        if self._cap is not None:
-            self._cap.release()
-            self._cap = None
-
-
-class StaticImageFrameSource:
-    """Static image source used by the simulation dummy controller."""
-
-    def __init__(self, image_path: str):
-        self.image_path = image_path
-        self._frame = None
-
-    def read(self) -> CameraFrame:
-        if self._frame is None:
-            self._frame = cv2.imread(self.image_path)
-        if self._frame is None:
-            print(f"Failed to read simulation image: {self.image_path}")
-            return CameraFrame(camera_name="simulation_image")
-        return CameraFrame(color_bgr=self._frame.copy(), camera_name="simulation_image")
-
-    def close(self):
-        pass
 
 
 class RobotController(ABC):

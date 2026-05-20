@@ -16,7 +16,8 @@ from cv_bridge import CvBridge
 from svlr_msgs.msg import Action, Actions  # custom messages
 
 from tools.read_json import read_robot_json
-from controller.controller import CameraFrame, LocalVideoFrameSource, RobotController
+from controller.camera import CameraFrame, create_local_frame_source
+from controller.controller import RobotController
 
 
 class RosRobotController(Node, RobotController):
@@ -32,6 +33,8 @@ class RosRobotController(Node, RobotController):
         camera_width=640,
         camera_height=480,
         use_camera_without_ros=False,
+        use_depth_camera=False,
+        realsense_serial="",
     ):
         rclpy.init()
         # Initial pose of the robot
@@ -58,10 +61,12 @@ class RosRobotController(Node, RobotController):
         self.use_camera_without_ros = bool(use_camera_without_ros)
         self.local_camera = None
         if self.use_camera_without_ros:
-            self.local_camera = LocalVideoFrameSource(
+            self.local_camera = create_local_frame_source(
                 camera_device=camera_device,
                 width=camera_width,
                 height=camera_height,
+                use_depth_camera=use_depth_camera,
+                realsense_serial=realsense_serial,
             )
 
         if pub_topic:

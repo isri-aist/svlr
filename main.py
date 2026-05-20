@@ -81,6 +81,8 @@ class SVLR:
                 camera_width=self.args.camera_width,
                 camera_height=self.args.camera_height,
                 use_camera=self.args.use_camera_in_simulation,
+                use_depth_camera=self.args.use_depth_camera,
+                realsense_serial=self.args.realsense_serial,
                 simulation_image_path=simulation_image_path,
             )
         elif self.ros_controller_mode:
@@ -96,6 +98,8 @@ class SVLR:
                 camera_width=self.args.camera_width,
                 camera_height=self.args.camera_height,
                 use_camera_without_ros=self.args.use_camera_without_ros,
+                use_depth_camera=self.args.use_depth_camera,
+                realsense_serial=self.args.realsense_serial,
             )
             self.node = robot_controller
         elif self.web_controller_mode:
@@ -107,7 +111,9 @@ class SVLR:
                 camera_device=self.args.camera_device,
                 camera_width=self.args.camera_width,
                 camera_height=self.args.camera_height,
-                use_camera_without_ros=self.args.use_camera_without_ros,
+                use_local_camera=self.args.use_camera_without_ros,
+                use_depth_camera=self.args.use_depth_camera,
+                realsense_serial=self.args.realsense_serial,
                 remote_rgbd_server=self.args.remote_rgbd_server,
                 remote_rgbd_timeout=self.args.remote_rgbd_timeout,
                 remote_rgbd_min_interval=self.args.remote_rgbd_min_interval,
@@ -421,6 +427,12 @@ def parser_args():
     parser.add_argument("--camera_width", type=int, default=640, help="Camera width")
     parser.add_argument("--camera_height", type=int, default=480, help="Camera height")
     parser.add_argument(
+        "--realsense_serial",
+        type=str,
+        default=os.environ.get("REALSENSE_SERIAL", ""),
+        help="Optional Intel RealSense serial number for local RGB-D capture",
+    )
+    parser.add_argument(
         "--remote_rgbd_server",
         type=str,
         default=os.environ.get("SVLR_REMOTE_RGBD_SERVER", ""),
@@ -499,7 +511,7 @@ def parser_args():
     parser.add_argument(
         "--use_depth_camera",
         action="store_true",
-        help="Display depth camera info when the active controller provides it",
+        help="Use a local Intel RealSense RGB-D camera for local capture and display depth when available",
     )
 
     parser.add_argument(

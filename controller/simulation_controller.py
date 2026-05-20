@@ -1,11 +1,7 @@
 import threading
 
-from controller.controller import (
-    CameraFrame,
-    LocalVideoFrameSource,
-    RobotController,
-    StaticImageFrameSource,
-)
+from controller.camera import CameraFrame, StaticImageFrameSource, create_local_frame_source
+from controller.controller import RobotController
 
 
 class SimulationController(RobotController):
@@ -13,7 +9,7 @@ class SimulationController(RobotController):
     Dummy robot controller used in simulation mode.
 
     Camera frames can either come from the static simulation image or from a
-    local camera device when --use_camera_in_simulation is enabled.
+    local camera source when --use_camera_in_simulation is enabled.
     """
 
     def __init__(
@@ -22,14 +18,18 @@ class SimulationController(RobotController):
         camera_width=640,
         camera_height=480,
         use_camera=False,
+        use_depth_camera=False,
+        realsense_serial="",
         simulation_image_path="",
     ):
         self._end_action = False
         if use_camera:
-            self.camera_source = LocalVideoFrameSource(
+            self.camera_source = create_local_frame_source(
                 camera_device=camera_device,
                 width=camera_width,
                 height=camera_height,
+                use_depth_camera=use_depth_camera,
+                realsense_serial=realsense_serial,
             )
         else:
             self.camera_source = StaticImageFrameSource(simulation_image_path)
