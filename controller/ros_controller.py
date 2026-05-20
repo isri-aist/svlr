@@ -6,7 +6,7 @@ from rclpy.node import Node
 from rclpy.task import Future
 
 from std_msgs.msg import Bool
-from sensor_msgs.msg import Image, PointCloud2, CameraInfo
+from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py import point_cloud2
 
 from geometry_msgs.msg import Pose
@@ -16,7 +16,7 @@ from cv_bridge import CvBridge
 from svlr_msgs.msg import Action, Actions  # custom messages
 
 from tools.read_json import read_robot_json
-from controller.controller import RobotController
+from controller.controller import CameraFrame, LocalVideoFrameSource, RobotController
 
 
 class RosRobotController(Node, RobotController):
@@ -28,6 +28,10 @@ class RosRobotController(Node, RobotController):
         camera_points_topic="/camera/camera/depth/color/points",
         robot_pose_topic="/current_pose",
         robot_name="UR10",
+        camera_device="/dev/video0",
+        camera_width=640,
+        camera_height=480,
+        use_camera_without_ros=False,
     ):
         rclpy.init()
         # Initial pose of the robot
@@ -41,9 +45,9 @@ class RosRobotController(Node, RobotController):
         )
         os.makedirs(image_folder_path, exist_ok=True)
 
-        camera_topic = self.args.camera_topic
-        if self.args.use_camera_without_ros:
+        if use_camera_without_ros:
             camera_topic = ""
+
         super().__init__("ros_pubsub_node")
 
         self.bridge = CvBridge()
@@ -51,6 +55,14 @@ class RosRobotController(Node, RobotController):
         self.camera_topic = camera_topic
         self.camera_points_topic = camera_points_topic
         self.robot_pose_topic = robot_pose_topic
+        self.use_camera_without_ros = bool(use_camera_without_ros)
+        self.local_camera = None
+        if self.use_camera_without_ros:
+            self.local_camera = LocalVideoFrameSource(
+                camera_device=camera_device,
+                width=camera_width,
+                height=camera_height,
+            )
 
         if pub_topic:
             self.publisher_ = self.create_publisher(Actions, pub_topic, 10)
@@ -123,6 +135,16 @@ class RosRobotController(Node, RobotController):
 
         image_msg = future.result()
         return self.bridge.imgmsg_to_cv2(image_msg, "bgr8")
+
+    def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
+        if self.local_camera is not None:
+            return self.local_camera.read()
+        if not self.camera_topic:
+            return CameraFrame()
+        return CameraFrame(
+            color_bgr=self.get_camera_image_ros(timeout_sec=timeout_sec),
+            camera_name=self.camera_topic,
+        )
 
     def get_pointcloud_message(self, timeout_sec=5.0):
         """
@@ -211,6 +233,12 @@ class RosRobotController(Node, RobotController):
     def reset_end_action(self):
         self.message_received = False
 
+    def close(self) -> None:
+        if self.local_camera is not None:
+            self.local_camera.close()
+        self.destroy_node()
+        rclpy.shutdown()
+
 
 def main(args=None):
     rclpy.init(args=args)
@@ -247,8 +275,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
-        node.destroy_node()
-        rclpy.shutdown()
+        node.close()
 
 
 if __name__ == "__main__":

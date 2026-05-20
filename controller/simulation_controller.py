@@ -1,17 +1,38 @@
 import threading
 
-from controller.controller import RobotController
+from controller.controller import (
+    CameraFrame,
+    LocalVideoFrameSource,
+    RobotController,
+    StaticImageFrameSource,
+)
 
 
 class SimulationController(RobotController):
     """
-    HTTP client that mirrors the ROS2 node interface.
-    All node.* calls in the original ros_controller are replaced
-    by HTTP requests to the robot web server.
+    Dummy robot controller used in simulation mode.
+
+    Camera frames can either come from the static simulation image or from a
+    local camera device when --use_camera_in_simulation is enabled.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        camera_device="/dev/video0",
+        camera_width=640,
+        camera_height=480,
+        use_camera=False,
+        simulation_image_path="",
+    ):
         self._end_action = False
+        if use_camera:
+            self.camera_source = LocalVideoFrameSource(
+                camera_device=camera_device,
+                width=camera_width,
+                height=camera_height,
+            )
+        else:
+            self.camera_source = StaticImageFrameSource(simulation_image_path)
 
     # ------------------------------------------------------------------
     # Mirrored node interface
@@ -32,3 +53,9 @@ class SimulationController(RobotController):
 
         timer = threading.Timer(1.0, set_done)
         timer.start()
+
+    def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
+        return self.camera_source.read()
+
+    def close(self) -> None:
+        self.camera_source.close()

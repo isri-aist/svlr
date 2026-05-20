@@ -51,16 +51,16 @@ class WebRGBDCamera:
     """HTTP client for a remote RGB-D camera server.
 
     Expected JSON payload from GET /camera/rgbd:
-
     {
       "ok": true,
       "color_bgr_jpeg_b64": "...",
-      "depth_npy_b64": "...",
+      "depth_npy_b64": "...",          # optional for RGB-only endpoints
       "intrinsics": {"width": 640, "height": 480, "fx": ..., "fy": ..., "ppx": ..., "ppy": ...}
     }
 
     The color image is decoded as BGR because the existing SVLR camera pipeline
-    uses OpenCV BGR frames internally. The depth image is float32 meters.
+    uses OpenCV BGR frames internally. The depth image, when present, is float32
+    meters.
     """
 
     def __init__(
@@ -102,7 +102,9 @@ class WebRGBDCamera:
         base_url = f"{parsed.scheme}://{parsed.netloc}"
         return base_url.rstrip("/"), endpoint
 
-    def _decode_depth_npy(self, depth_npy_b64: str) -> np.ndarray:
+    def _decode_depth_npy(self, depth_npy_b64: str | None):
+        if not depth_npy_b64:
+            return None
         raw = base64.b64decode(depth_npy_b64.encode("ascii"))
         depth = np.load(BytesIO(raw), allow_pickle=False).astype(np.float32)
         if depth.ndim == 3 and depth.shape[-1] == 1:
@@ -111,21 +113,30 @@ class WebRGBDCamera:
             raise RuntimeError(f"Remote RGB-D depth array must be HxW, got shape {depth.shape}")
         return depth
 
-    def _make_intrinsics(self, data: dict) -> SimpleIntrinsics:
+    def _make_intrinsics(self, data: dict, color_image=None):
         intr = data.get("intrinsics") or {}
         required = ("width", "height", "fx", "fy", "ppx", "ppy")
-        missing = [key for key in required if key not in intr]
-        if missing:
-            raise RuntimeError(f"Remote RGB-D intrinsics missing fields: {missing}")
+        if all(key in intr for key in required):
+            return SimpleIntrinsics(
+                width=intr["width"],
+                height=intr["height"],
+                fx=intr["fx"],
+                fy=intr["fy"],
+                ppx=intr["ppx"],
+                ppy=intr["ppy"],
+                model=intr.get("model", "none"),
+                coeffs=intr.get("coeffs") or [0.0, 0.0, 0.0, 0.0, 0.0],
+            )
+        if color_image is None:
+            return None
+        height, width = color_image.shape[:2]
         return SimpleIntrinsics(
-            width=intr["width"],
-            height=intr["height"],
-            fx=intr["fx"],
-            fy=intr["fy"],
-            ppx=intr["ppx"],
-            ppy=intr["ppy"],
-            model=intr.get("model", "none"),
-            coeffs=intr.get("coeffs") or [0.0, 0.0, 0.0, 0.0, 0.0],
+            width=width,
+            height=height,
+            fx=1.0,
+            fy=1.0,
+            ppx=width / 2.0,
+            ppy=height / 2.0,
         )
 
     def _restore_last_frame(self):
@@ -161,21 +172,25 @@ class WebRGBDCamera:
             if data.get("ok") is False:
                 raise RuntimeError(str(data.get("detail") or "remote RGB-D server returned ok=false"))
 
-            jpg = base64.b64decode(data["color_bgr_jpeg_b64"].encode("ascii"))
+            color_b64 = data.get("color_bgr_jpeg_b64") or data.get("image_bgr_jpeg_b64")
+            if not color_b64:
+                raise RuntimeError("Remote RGB-D payload is missing color_bgr_jpeg_b64")
+
+            jpg = base64.b64decode(color_b64.encode("ascii"))
             jpg_np = np.frombuffer(jpg, dtype=np.uint8)
             color_image = cv.imdecode(jpg_np, cv.IMREAD_COLOR)
             if color_image is None:
                 raise RuntimeError("Could not decode remote RGB JPEG")
 
-            depth_image_m = self._decode_depth_npy(data["depth_npy_b64"])
+            depth_image_m = self._decode_depth_npy(data.get("depth_npy_b64"))
             self.color_image = color_image
             self.depth_image_m = depth_image_m
-            self.depth_frame = RemoteRGBDDepthFrame(depth_image_m)
-            self.intrinsics = self._make_intrinsics(data)
+            self.depth_frame = None if depth_image_m is None else RemoteRGBDDepthFrame(depth_image_m)
+            self.intrinsics = self._make_intrinsics(data, color_image=color_image)
             self.camera_name = data.get("camera_name") or "remote_rgbd"
 
             self._last_color_image = self.color_image.copy()
-            self._last_depth_image_m = self.depth_image_m.copy()
+            self._last_depth_image_m = None if self.depth_image_m is None else self.depth_image_m.copy()
             self._last_depth_frame = self.depth_frame
             self._last_intrinsics = self.intrinsics
             self._last_camera_name = self.camera_name
@@ -210,7 +225,7 @@ class WebRGBDCamera:
         self._last_http_read_time = 0.0
         return self.read()
 
-    def stop(self):
+    def close(self):
         try:
             self.session.close()
         except Exception:

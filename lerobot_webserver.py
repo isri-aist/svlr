@@ -26,6 +26,7 @@ Endpoints
   GET  /robot_pose          – current EE / joint pose
   GET  /end_action          – completion flag
   GET  /status              – full debug snapshot
+  GET  /camera/rgbd         – latest camera frame, RGB plus optional depth
   POST /send_action         – receive an action dict
   POST /reset_end_action    – clear the completion flag
   POST /segment_entity      – trigger perception search (mock: 50 % success)
@@ -36,13 +37,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import math
 import threading
 import time
+from io import BytesIO
 from typing import Any
 import scipy
 
+import cv2 as cv
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -103,6 +107,68 @@ class StatusResponse(BaseModel):
     end_action: bool
     pose: dict[str, float] | None
     mode: str
+
+
+class LocalCameraSource:
+    """Lazy local camera source used by GET /camera/rgbd.
+
+    The endpoint always exposes the same HTTP shape consumed by
+    WebRobotController. A plain /dev/videoX camera only provides RGB; robot-side
+    servers with real depth sensors can extend this endpoint by filling
+    depth_npy_b64 and real intrinsics.
+    """
+
+    def __init__(self, camera_device: str, width: int = 640, height: int = 480):
+        self.camera_device = camera_device
+        self.width = int(width)
+        self.height = int(height)
+        self._cap = None
+        self._lock = threading.Lock()
+
+    def _open(self):
+        if self._cap is not None:
+            return
+        self._cap = cv.VideoCapture(self.camera_device)
+        self._cap.set(cv.CAP_PROP_FRAME_WIDTH, self.width)
+        self._cap.set(cv.CAP_PROP_FRAME_HEIGHT, self.height)
+        if not self._cap.isOpened():
+            raise RuntimeError(f"Failed to open camera device: {self.camera_device}")
+
+    def read_payload(self) -> dict[str, Any]:
+        with self._lock:
+            self._open()
+            ok, color_bgr = self._cap.read()
+            if not ok or color_bgr is None:
+                raise RuntimeError(f"Failed to read camera device: {self.camera_device}")
+
+            ok_jpg, jpg = cv.imencode(".jpg", color_bgr)
+            if not ok_jpg:
+                raise RuntimeError("Failed to encode camera frame as JPEG")
+
+            height, width = color_bgr.shape[:2]
+            return {
+                "ok": True,
+                "color_bgr_jpeg_b64": base64.b64encode(jpg.tobytes()).decode("ascii"),
+                "depth_npy_b64": None,
+                "intrinsics": {
+                    "width": int(width),
+                    "height": int(height),
+                    "fx": 1.0,
+                    "fy": 1.0,
+                    "ppx": float(width) / 2.0,
+                    "ppy": float(height) / 2.0,
+                    "model": "none",
+                    "coeffs": [0.0, 0.0, 0.0, 0.0, 0.0],
+                },
+                "camera_name": str(self.camera_device),
+                "timestamp_s": time.time(),
+            }
+
+    def shutdown(self):
+        with self._lock:
+            if self._cap is not None:
+                self._cap.release()
+                self._cap = None
 
 
 # ===========================================================================
@@ -752,12 +818,14 @@ class RealRobotBackend(RobotBackend):
 # ===========================================================================
 
 
-def create_app(backend: RobotBackend, mode: str) -> FastAPI:
+def create_app(backend: RobotBackend, mode: str, camera_source: LocalCameraSource | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
         backend.shutdown()
+        if camera_source is not None:
+            camera_source.shutdown()
 
     app = FastAPI(
         title="Robot web server",
@@ -789,6 +857,18 @@ def create_app(backend: RobotBackend, mode: str) -> FastAPI:
     async def status():
         extra = await asyncio.to_thread(backend.status_extra)
         return {**extra, "mode": mode}
+
+    # ------------------------------------------------------------------ #
+    # GET /camera/rgbd
+    # ------------------------------------------------------------------ #
+    @app.get("/camera/rgbd")
+    async def camera_rgbd():
+        if camera_source is None:
+            raise HTTPException(status_code=503, detail="camera source is disabled")
+        try:
+            return JSONResponse(await asyncio.to_thread(camera_source.read_payload))
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"{type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------------ #
     # POST /send_action
@@ -844,6 +924,13 @@ def parse_args():
     )
     p.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0)")
     p.add_argument("--port", type=int, default=65500, help="Bind port (default: 65500)")
+    p.add_argument(
+        "--camera-device",
+        default="/dev/video0",
+        help="Local camera device served by GET /camera/rgbd (default: /dev/video0)",
+    )
+    p.add_argument("--camera-width", type=int, default=640, help="Camera width")
+    p.add_argument("--camera-height", type=int, default=480, help="Camera height")
     # Mock options
     p.add_argument(
         "--action-duration",
@@ -905,13 +992,19 @@ def main():
         )
         backend = MockBackend(action_duration=args.action_duration)
 
-    app = create_app(backend, mode=args.mode)
+    camera_source = LocalCameraSource(
+        camera_device=args.camera_device,
+        width=args.camera_width,
+        height=args.camera_height,
+    )
+    app = create_app(backend, mode=args.mode, camera_source=camera_source)
 
     print(
         f"[server] Listening on http://{args.host}:{args.port}\n"
         "  GET  /robot_pose\n"
         "  GET  /end_action\n"
         "  GET  /status\n"
+        "  GET  /camera/rgbd\n"
         "  POST /send_action\n"
         "  POST /reset_end_action\n"
         "  POST /segment_entity\n"

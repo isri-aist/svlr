@@ -1,12 +1,93 @@
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 import time
 
-from control_loop import ControlLoop
+import cv2
+
+if TYPE_CHECKING:
+    from control_loop import ControlLoop
+
+
+@dataclass
+class CameraFrame:
+    """Common camera payload returned by every RobotController.
+
+    color_bgr keeps the existing SVLR/OpenCV convention. Depth is optional
+    because local RGB webcams and ROS RGB topics may not provide it.
+    """
+
+    color_bgr: Any | None = None
+    depth_image_m: Any | None = None
+    depth_frame: Any | None = None
+    intrinsics: Any | None = None
+    camera_name: str = ""
+
+
+class LocalVideoFrameSource:
+    """Small lazy OpenCV camera wrapper shared by all controllers."""
+
+    def __init__(self, camera_device="/dev/video0", width=640, height=480):
+        self.camera_device = camera_device
+        self.width = int(width) if width else None
+        self.height = int(height) if height else None
+        self._cap = None
+
+    def _open(self):
+        if self._cap is not None:
+            return
+        self._cap = cv2.VideoCapture(self.camera_device)
+        if self.width:
+            self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        if self.height:
+            self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        if not self._cap.isOpened():
+            print(f"Failed to open local camera device: {self.camera_device}")
+
+    def read(self) -> CameraFrame:
+        self._open()
+        if self._cap is None or not self._cap.isOpened():
+            return CameraFrame(camera_name=str(self.camera_device))
+        ok, frame = self._cap.read()
+        if not ok or frame is None:
+            return CameraFrame(camera_name=str(self.camera_device))
+        return CameraFrame(color_bgr=frame, camera_name=str(self.camera_device))
+
+    def close(self):
+        if self._cap is not None:
+            self._cap.release()
+            self._cap = None
+
+
+class StaticImageFrameSource:
+    """Static image source used by the simulation dummy controller."""
+
+    def __init__(self, image_path: str):
+        self.image_path = image_path
+        self._frame = None
+
+    def read(self) -> CameraFrame:
+        if self._frame is None:
+            self._frame = cv2.imread(self.image_path)
+        if self._frame is None:
+            print(f"Failed to read simulation image: {self.image_path}")
+            return CameraFrame(camera_name="simulation_image")
+        return CameraFrame(color_bgr=self._frame.copy(), camera_name="simulation_image")
+
+    def close(self):
+        pass
 
 
 class RobotController(ABC):
     """
-    Abstract class used to control robot
+    Common robot controller interface.
+
+    Action methods are used by the control loop. get_last_frame() is the common
+    camera entry point used by the Gradio/perception side. Each concrete
+    controller decides whether frames come from a local camera, a ROS topic, or
+    a REST RGB-D endpoint.
     """
 
     @abstractmethod
@@ -25,6 +106,13 @@ class RobotController(ABC):
     def send_actions(self, action) -> None:
         pass
 
+    @abstractmethod
+    def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
+        pass
+
+    def close(self) -> None:
+        pass
+
 
 # ---------------------------------------------------------------------------
 # Controller class (replaces the ROS-based one)
@@ -37,7 +125,7 @@ class Controller:
     Uses HTTP polling instead of rclpy.spin_once / subscriber callbacks.
     """
 
-    def __init__(self, controller: ControlLoop, robot_controller: RobotController):
+    def __init__(self, controller: "ControlLoop", robot_controller: RobotController):
         self.controller = controller
         self.node = robot_controller
 
@@ -175,4 +263,6 @@ class Controller:
         except KeyboardInterrupt:
             print("Keyboard interrupt detected. Shutting down.")
         finally:
+            if hasattr(self.node, "close"):
+                self.node.close()
             print("Web controller shut down.")
