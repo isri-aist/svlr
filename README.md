@@ -140,6 +140,186 @@ python main.py --robot_name SO100 --http_server X.Y.Z.W
 ```
 where `X.Y.Z.W` is the IP address of the RaspberryPi
 
+## Controller camera examples
+
+SVLR can run with three controller types. In all cases, camera frames are retrieved through the active controller using the common `RobotController.get_last_frame()` interface.
+
+### 1. Simulation controller
+
+Use the default static image from `pictures/`:
+
+```bash
+python main.py --simulation --show_image
+```
+
+Use a local USB camera such as `/dev/video0` while staying in simulation mode:
+
+```bash
+python main.py \
+  --simulation \
+  --use_camera_in_simulation \
+  --camera_device /dev/video0
+```
+
+Use a local Intel RealSense RGB-D camera while staying in simulation mode:
+
+```bash
+python main.py \
+  --simulation \
+  --use_camera_in_simulation \
+  --use_depth_camera
+```
+
+If several RealSense cameras are connected, select one with:
+
+```bash
+python main.py \
+  --simulation \
+  --use_camera_in_simulation \
+  --use_depth_camera \
+  --realsense_serial YOUR_REALSENSE_SERIAL
+```
+
+### 2. ROS controller
+
+Use ROS for robot communication and read camera frames from a ROS image topic:
+
+```bash
+python main.py \
+  --robot_name UR10 \
+  --ros_publisher /svlr/actions \
+  --ros_subscriber /svlr/end_action \
+  --camera_topic /camera/camera/color/image_raw
+```
+
+Use ROS for robot communication but force camera frames to come from a local USB camera:
+
+```bash
+python main.py \
+  --robot_name UR10 \
+  --ros_publisher /svlr/actions \
+  --ros_subscriber /svlr/end_action \
+  --use_camera_without_ros \
+  --camera_device /dev/video0
+```
+
+Use ROS for robot communication with a local Intel RealSense RGB-D camera:
+
+```bash
+python main.py \
+  --robot_name UR10 \
+  --ros_publisher /svlr/actions \
+  --ros_subscriber /svlr/end_action \
+  --use_camera_without_ros \
+  --use_depth_camera
+```
+
+### 3. Webserver controller
+
+Start the robot-side webserver on the robot computer or Raspberry Pi. The webserver exposes robot control endpoints and `GET /camera/rgbd`:
+
+```bash
+python lerobot_webserver.py \
+  --mode real \
+  --host 0.0.0.0 \
+  --port 8000 \
+  --camera-device /dev/video0 \
+  --urdf /path/to/SO-ARM100/Simulation/SO101/so101_new_calib.urdf \
+  --port-id /dev/serial/by-id/YOUR_ROBOT_SERIAL_PORT
+```
+
+Then run SVLR on the client machine:
+
+```bash
+python main.py \
+  --robot_name SO100 \
+  --http_server 192.168.0.100 \
+  --port 8000
+```
+
+By default, the webserver controller reads frames from:
+
+```text
+http://192.168.0.100:8000/camera/rgbd
+```
+
+You can also explicitly provide another RGB-D endpoint:
+
+```bash
+python main.py \
+  --robot_name SO100 \
+  --http_server 192.168.0.100 \
+  --port 8000 \
+  --remote_rgbd_server http://192.168.0.100:8000/camera/rgbd
+```
+
+Use the webserver controller for robot commands, but force camera frames to come from a local USB camera on the SVLR client machine:
+
+```bash
+python main.py \
+  --robot_name SO100 \
+  --http_server 192.168.0.100 \
+  --port 8000 \
+  --use_camera_without_ros \
+  --camera_device /dev/video0
+```
+
+Use the webserver controller with a local Intel RealSense RGB-D camera on the SVLR client machine:
+
+```bash
+python main.py \
+  --robot_name SO100 \
+  --http_server 192.168.0.100 \
+  --port 8000 \
+  --use_camera_without_ros \
+  --use_depth_camera
+```
+
+### Camera setup checks
+
+Check that a local USB camera exists:
+
+```bash
+ls /dev/video*
+```
+
+Check that the project compiles after camera/controller changes:
+
+```bash
+python -m compileall \
+  main.py \
+  controller/controller.py \
+  controller/camera.py \
+  controller/simulation_controller.py \
+  controller/ros_controller.py \
+  controller/web_controller.py \
+  lerobot_webserver.py
+```
+
+Check a webserver camera endpoint:
+
+```bash
+curl http://192.168.0.100:8000/status
+curl http://192.168.0.100:8000/camera/rgbd > /tmp/rgbd.json
+```
+
+Inspect the returned camera payload:
+
+```bash
+python3 - <<'PYCODE'
+import json
+
+data = json.load(open('/tmp/rgbd.json'))
+print('keys:', sorted(data.keys()))
+print('ok:', data.get('ok'))
+print('has rgb:', bool(data.get('color_bgr_jpeg_b64') or data.get('rgb_jpeg_b64')))
+print('has depth:', bool(data.get('depth_npy_b64')))
+print('intrinsics:', data.get('intrinsics'))
+PYCODE
+```
+
+For local Intel RealSense cameras, install `pyrealsense2` in the environment where SVLR is running and optionally set `REALSENSE_SERIAL` or pass `--realsense_serial`.
+
 ## Arguments
 Below is a list of arguments you can use when running `main.py` to control the robot:
 
@@ -150,10 +330,17 @@ Below is a list of arguments you can use when running `main.py` to control the r
   - `--buffer` (`int`, default: `1024`): Determines the buffer size for the server.
 
 - **Camera Settings:**
-  - `--camera_topic` (`str`, default: `""`): Set camera image topic
-  - `--camera_device` (`str`, default: `'/dev/video2'`): Specifies the camera device path.
+  - `--camera_topic` (`str`, default: `"/camera/camera/color/image_raw"`): Sets the ROS camera image topic.
+  - `--camera_device` (`str`, default: `'/dev/video0'`): Specifies the local camera device path.
   - `--camera_width` (`int`, default: `640`): Sets the width of the camera feed.
   - `--camera_height` (`int`, default: `480`): Sets the height of the camera feed.
+  - `--use_camera_in_simulation` (flag): Uses a local camera instead of a static image in simulation mode.
+  - `--use_camera_without_ros` (flag): Forces the active controller to use a local camera instead of a ROS topic or webserver camera endpoint.
+  - `--use_depth_camera` (flag): Uses a local Intel RealSense RGB-D camera for local capture.
+  - `--realsense_serial` (`str`, default: `""`): Optional Intel RealSense serial number.
+  - `--remote_rgbd_server` (`str`, default: `""`): Optional remote `/camera/rgbd` endpoint for the webserver controller.
+  - `--remote_rgbd_timeout` (`float`, default: `10.0`): HTTP timeout for remote RGB-D camera reads.
+  - `--remote_rgbd_min_interval` (`float`, default: `0.12`): Minimum interval between remote RGB-D reads.
 
 - **Large Language Model (LLM) Configuration:**
   - `--llm_name` (`str`, default: `'microsoft/Phi-3-mini-4k-instruct'`): Name of the LLM to be used.
