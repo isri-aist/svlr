@@ -1,12 +1,23 @@
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 import time
 
-from control_loop import ControlLoop
+from controller.camera import CameraFrame
+
+if TYPE_CHECKING:
+    from control_loop import ControlLoop
 
 
 class RobotController(ABC):
     """
-    Abstract class used to control robot
+    Common robot controller interface.
+
+    Action methods are used by the control loop. get_last_frame() is the common
+    camera entry point used by the Gradio/perception side. Each concrete
+    controller decides whether frames come from a local camera, a ROS topic, or
+    a REST RGB-D endpoint.
     """
 
     @abstractmethod
@@ -25,6 +36,13 @@ class RobotController(ABC):
     def send_actions(self, action) -> None:
         pass
 
+    @abstractmethod
+    def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
+        pass
+
+    def close(self) -> None:
+        pass
+
 
 # ---------------------------------------------------------------------------
 # Controller class (replaces the ROS-based one)
@@ -37,7 +55,7 @@ class Controller:
     Uses HTTP polling instead of rclpy.spin_once / subscriber callbacks.
     """
 
-    def __init__(self, controller: ControlLoop, robot_controller: RobotController):
+    def __init__(self, controller: "ControlLoop", robot_controller: RobotController):
         self.controller = controller
         self.node = robot_controller
 
@@ -175,4 +193,6 @@ class Controller:
         except KeyboardInterrupt:
             print("Keyboard interrupt detected. Shutting down.")
         finally:
+            if hasattr(self.node, "close"):
+                self.node.close()
             print("Web controller shut down.")

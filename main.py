@@ -1,5 +1,6 @@
-import json
+import argparse
 import os
+import time
 
 from controller.controller import Controller
 
@@ -7,17 +8,11 @@ os.environ["TORCH_CUDNN_SDPA_ENABLED"] = "1"
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import torch
 
-
-from platform import node
-import time
 import cv2
 import gradio as gr
-
-import argparse
+import numpy as np
 
 from control_loop import ControlLoop
-from tools.read_camera import get_camera_image, get_camera_image_ros
-from tools.read_json import read_robot_json
 
 from transformers import logging
 
@@ -46,6 +41,9 @@ class SVLR:
         self.objects_found = ""
         self.camera_frame = None
         self.frame_with_masks_and_centers = None
+        self.depth_image_m = None
+        self.depth_frame = None
+        self.camera_intrinsics = None
         self.action_progress = ""
 
         self.simulation_mode = False
@@ -68,35 +66,65 @@ class SVLR:
             return
 
         self.node = None
-        if self.ros_controller_mode:
-            self.node = self.init_ros_node()
+        simulation_image_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "pictures",
+            self.args.simulation_image_file,
+        )
 
         if self.simulation_mode:
             from controller.simulation_controller import SimulationController
 
             print("Running in simulation mode")
-            robot_controller = SimulationController()
+            robot_controller = SimulationController(
+                camera_device=self.args.camera_device,
+                camera_width=self.args.camera_width,
+                camera_height=self.args.camera_height,
+                use_camera=self.args.use_camera_in_simulation,
+                use_depth_camera=self.args.use_depth_camera,
+                realsense_serial=self.args.realsense_serial,
+                simulation_image_path=simulation_image_path,
+            )
         elif self.ros_controller_mode:
             from controller.ros_controller import RosRobotController
 
             print("Running in ROS2 controller mode")
             robot_controller = RosRobotController(
-                self.node,
-                camera_topic=(
-                    "" if self.args.use_camera_without_ros else self.args.camera_topic
-                ),
+                pub_topic=self.args.ros_publisher,
+                sub_topic=self.args.ros_subscriber,
+                camera_topic=self.args.camera_topic,
+                robot_name=self.args.robot_name,
+                camera_device=self.args.camera_device,
+                camera_width=self.args.camera_width,
+                camera_height=self.args.camera_height,
+                use_camera_without_ros=self.args.use_camera_without_ros,
+                use_depth_camera=self.args.use_depth_camera,
+                realsense_serial=self.args.realsense_serial,
             )
+            self.node = robot_controller
         elif self.web_controller_mode:
             from controller.web_controller import WebRobotController
 
+            print("Running in web controller mode")
             robot_controller = WebRobotController(
-                base_url=f"http://{self.args.http_server}:{self.args.port}"
+                base_url=f"http://{self.args.http_server}:{self.args.port}",
+                camera_device=self.args.camera_device,
+                camera_width=self.args.camera_width,
+                camera_height=self.args.camera_height,
+                use_local_camera=self.args.use_camera_without_ros,
+                use_depth_camera=self.args.use_depth_camera,
+                realsense_serial=self.args.realsense_serial,
+                remote_rgbd_server=self.args.remote_rgbd_server,
+                remote_rgbd_timeout=self.args.remote_rgbd_timeout,
+                remote_rgbd_min_interval=self.args.remote_rgbd_min_interval,
             )
         else:
             print(
                 "Please provide either --simulation or --server or --ros_publisher and --ros_subscriber arguments"
             )
             return
+
+        self.camera_controller = robot_controller
 
         # Init ControlLoop
         self.controller = ControlLoop(self.args, node=self.node)
@@ -170,47 +198,69 @@ class SVLR:
     # -------------------------
     # Camera generator
     # -------------------------
+    def _depth_to_display_image(self, depth_image_m):
+        if depth_image_m is None:
+            return None
+
+        depth = np.asarray(depth_image_m, dtype=np.float32)
+        if depth.ndim == 3 and depth.shape[-1] == 1:
+            depth = depth[:, :, 0]
+        if depth.ndim != 2:
+            return None
+
+        valid_mask = np.isfinite(depth) & (depth > 0.0)
+        if not np.any(valid_mask):
+            return np.zeros((depth.shape[0], depth.shape[1], 3), dtype=np.uint8)
+
+        valid_depth = depth[valid_mask]
+        near = float(np.percentile(valid_depth, 2))
+        far = float(np.percentile(valid_depth, 98))
+        if not np.isfinite(near) or not np.isfinite(far) or far <= near:
+            near = float(np.min(valid_depth))
+            far = float(np.max(valid_depth))
+        if far <= near:
+            far = near + 1e-3
+
+        normalized = np.zeros(depth.shape, dtype=np.uint8)
+        normalized_float = (depth - near) * (255.0 / (far - near))
+        normalized[valid_mask] = np.clip(normalized_float[valid_mask], 0, 255).astype(np.uint8)
+
+        color_map = getattr(cv2, "COLORMAP_TURBO", cv2.COLORMAP_JET)
+        depth_bgr = cv2.applyColorMap(normalized, color_map)
+        depth_bgr[~valid_mask] = (0, 0, 0)
+        return cv2.cvtColor(depth_bgr, cv2.COLOR_BGR2RGB)
+
+    def _copy_camera_state(self, camera_frame):
+        self.camera_frame = camera_frame.color_bgr
+        self.depth_image_m = camera_frame.depth_image_m
+        self.depth_frame = camera_frame.depth_frame
+        self.camera_intrinsics = camera_frame.intrinsics
+
+        # Keep the argparse object visible to downstream code without changing
+        # perception/control logic in this PR.
+        setattr(self.args, "depth_image_m", self.depth_image_m)
+        setattr(self.args, "depth_frame", self.depth_frame)
+        setattr(self.args, "camera_intrinsics", self.camera_intrinsics)
+
+    def _show_depth_camera(self):
+        return bool(
+            self.args.use_depth_camera
+            or self.args.remote_rgbd_server
+            or (self.web_controller_mode and not self.args.use_camera_without_ros)
+        )
+
+    def generate_rgb_frames(self):
+        for rgb_frame, _depth_frame in self.generate_frames():
+            yield rgb_frame
+
     def generate_frames(self):
-        if self.simulation_mode and not self.args.use_camera_in_simulation:
-            # Path to the image used for simulation
-            simulation_image_path = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                "pictures",
-                self.args.simulation_image_file,
-            )
-            self.camera_frame = cv2.imread(simulation_image_path)
-
-        elif (
-            self.args.use_camera_without_ros
-            or (self.simulation_mode and self.args.use_camera_in_simulation)
-            or self.web_controller_mode
-        ):
-            cap = cv2.VideoCapture(self.camera_device)
-
         while True:
-            if (
-                self.args.camera_topic
-                and self.ros_controller_mode
-                and not self.args.use_camera_without_ros
-            ):
-                self.camera_frame = self.node.get_camera_image_ros()
-            elif (
-                self.args.use_camera_without_ros
-                or (self.simulation_mode and self.args.use_camera_in_simulation)
-                or self.web_controller_mode
-            ):
-                ret, self.camera_frame = cap.read()
-                if not ret:
-                    break
-            elif self.simulation_mode:
-                # self.camera_frame = cv2.imread(simulation_image_path)
-                time.sleep(0.1)
-            else:
-                print("No camera source available")
-                break
+            camera_frame = self.camera_controller.get_last_frame(timeout_sec=0.1)
+            self._copy_camera_state(camera_frame)
 
             if self.camera_frame is None:
                 print("Failed to get image. Skipping iteration.")
+                time.sleep(0.1)
                 continue
 
             if (
@@ -227,12 +277,10 @@ class SVLR:
                     self.controller.perception.update_trackers(self.camera_frame)
                 )
 
-            yield self.frame_with_masks_and_centers
-
-        if self.args.use_camera_without_ros or (
-            self.simulation_mode and self.args.use_camera_in_simulation
-        ):
-            cap.release()
+            yield (
+                self.frame_with_masks_and_centers,
+                self._depth_to_display_image(self.depth_image_m),
+            )
 
     def get_robot_state(self):
         if (
@@ -290,7 +338,13 @@ class SVLR:
                 # --- RIGHT SIDE (VLM) ---
                 with gr.Column(scale=1):
                     gr.Markdown("### 👁️ Visual Perception")
-                    video_display = gr.Image(label="Live Camera", streaming=True)
+                    if self._show_depth_camera():
+                        with gr.Row():
+                            video_display = gr.Image(label="RGB Camera", streaming=True)
+                            depth_display = gr.Image(label="Depth Camera", streaming=True)
+                    else:
+                        video_display = gr.Image(label="Live Camera", streaming=True)
+                        depth_display = None
                     run_vlm_button = gr.Button("Run VLM 🔍")
                     vlm_output = gr.Textbox(
                         label="VLM Output", interactive=False, lines=3
@@ -323,7 +377,10 @@ class SVLR:
             # timer = gr.Timer(0.5, True, True)
             # demo.load(fn=self.get_robot_state, inputs=None, outputs=self.robot_state, every=timer)
             # Stream camera
-            demo.load(self.generate_frames, None, video_display)
+            if self._show_depth_camera():
+                demo.load(self.generate_frames, None, [video_display, depth_display])
+            else:
+                demo.load(self.generate_rgb_frames, None, video_display)
 
         demo.launch(prevent_thread_lock=True)
 
@@ -369,6 +426,35 @@ def parser_args():
     )
     parser.add_argument("--camera_width", type=int, default=640, help="Camera width")
     parser.add_argument("--camera_height", type=int, default=480, help="Camera height")
+    parser.add_argument(
+        "--realsense_serial",
+        type=str,
+        default=os.environ.get("REALSENSE_SERIAL", ""),
+        help="Optional Intel RealSense serial number for local RGB-D capture",
+    )
+    parser.add_argument(
+        "--remote_rgbd_server",
+        type=str,
+        default=os.environ.get("SVLR_REMOTE_RGBD_SERVER", ""),
+        help=(
+            "Optional RGB-D REST endpoint, for example "
+            "http://192.168.0.100:8000/camera/rgbd. WebRobotController uses "
+            "the robot web server /camera/rgbd endpoint by default when running "
+            "with --http_server."
+        ),
+    )
+    parser.add_argument(
+        "--remote_rgbd_timeout",
+        type=float,
+        default=float(os.environ.get("SVLR_REMOTE_RGBD_TIMEOUT", "10.0")),
+        help="HTTP timeout in seconds for remote RGB-D camera reads",
+    )
+    parser.add_argument(
+        "--remote_rgbd_min_interval",
+        type=float,
+        default=float(os.environ.get("SVLR_REMOTE_RGBD_MIN_INTERVAL", "0.12")),
+        help="Minimum interval between remote RGB-D HTTP reads",
+    )
 
     # LLM
     parser.add_argument(
@@ -420,12 +506,12 @@ def parser_args():
     parser.add_argument(
         "--use_camera_without_ros",
         action="store_true",
-        help="Force using camera device instead of ROS2 topic",
+        help="Force using camera device instead of ROS2 topic / web camera endpoint",
     )
     parser.add_argument(
         "--use_depth_camera",
         action="store_true",
-        help="Use depth camera info instead of fixed depth",
+        help="Use a local Intel RealSense RGB-D camera for local capture and display depth when available",
     )
 
     parser.add_argument(
