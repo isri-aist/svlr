@@ -14,8 +14,18 @@ class Entity:
         self.bbox = None  # (x_min, y_min, x_max, y_max)
         self.tracker = None
         self.mask = None  # binary mask of the entity in the image
+        self.distance_m = None  # robust object distance from camera in meters
+        self.distance_valid = False
+        self.distance_sample_count = 0
+        self.distance_valid_ratio = 0.0
+        self.distance_source = "invalid"
 
     def __str__(self):
+        if self.distance_valid and self.distance_m is not None:
+            return (
+                f"Entity(name={self.name}, found={self.found}, "
+                f"distance_m={self.distance_m:.3f})"
+            )
         return f"Entity(name={self.name}, found={self.found})"
 
     def __repr__(self):
@@ -25,13 +35,42 @@ class Entity:
     def objects_str(self):
         return ", ".join(str(e) for e in self)
 
-    def update_position(self, pixel_pos: tuple):
+    def update_distance_estimate(self, estimate):
+        self.distance_m = estimate.distance_m
+        self.distance_valid = bool(estimate.distance_valid)
+        self.distance_sample_count = int(estimate.distance_sample_count)
+        self.distance_valid_ratio = float(estimate.distance_valid_ratio)
+        self.distance_source = getattr(estimate, "distance_source", "invalid")
+
+    def reset_distance_estimate(self):
+        self.distance_m = None
+        self.distance_valid = False
+        self.distance_sample_count = 0
+        self.distance_valid_ratio = 0.0
+        self.distance_source = "invalid"
+
+    def update_position(
+        self,
+        pixel_pos: tuple,
+        bbox=None,
+        mask=None,
+        distance_estimate=None,
+    ):
         self.pixel_pos = pixel_pos
+        if bbox is not None:
+            self.bbox = bbox
+        if mask is not None:
+            self.mask = mask
+        if distance_estimate is not None:
+            self.update_distance_estimate(distance_estimate)
+
         if pixel_pos is not None:
             self.found = True
             if self.robot_camera is not None:
+                projection_depth_m = self.distance_m if self.distance_valid else None
                 self.camera_frame_pos = self.robot_camera.pixel_to_camera_coordinates(
-                    list(pixel_pos)
+                    list(pixel_pos),
+                    projection_depth_m=projection_depth_m,
                 )
                 self.robot_frame_pos = self.robot_camera.camera_to_robot(
                     list(self.camera_frame_pos)
@@ -52,3 +91,4 @@ class Entity:
         self.tracked = False
         self.tracker = None
         self.mask = None
+        self.reset_distance_estimate()

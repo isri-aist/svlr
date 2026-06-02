@@ -1,6 +1,7 @@
 from xml.parsers.expat import model
 from src.vlm import VLM
 from src.entity import Entity
+from src.object_distance_estimator import ObjectDistanceEstimator
 
 from transformers import EdgeTamVideoModel, Sam2VideoProcessor
 import torch
@@ -52,8 +53,10 @@ class Perception:
 
         self.environment_description_list = []  # entity class list
         self.mask_opacity = 0.2
+        self.distance_estimator = ObjectDistanceEstimator()
 
         self.image = None
+        self.depth_image_m = None
         self.frame_with_masks_and_centers = None
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.edgetam_model = EdgeTamVideoModel.from_pretrained(
@@ -168,7 +171,7 @@ class Perception:
         self.inference_sessions[entity.name] = session
         self.local_frame_idx[entity.name] = 1
 
-    def update_trackers(self, frame):
+    def update_trackers(self, frame, depth_image_m=None):
         frame_np = np.array(
             Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))
         ).copy()
@@ -226,9 +229,15 @@ class Perception:
             # Compute centroid and bbox
             centroid, bbox = self.centroid_segmentation(mask_np)
             if centroid is not None:
-                entity.update_position((int(centroid[0]), int(centroid[1])))
-                entity.bbox = bbox
-                entity.mask = mask_np
+                estimate = self.distance_estimator.estimate(
+                    self.depth_image_m, bbox=bbox, mask=mask_np
+                )
+                entity.update_position(
+                    (int(centroid[0]), int(centroid[1])),
+                    bbox=bbox,
+                    mask=mask_np,
+                    distance_estimate=estimate,
+                )
             else:
                 entity.reset_tracking()
                 self.inference_sessions.pop(entity.name, None)
@@ -236,11 +245,52 @@ class Perception:
             # increment local index
             self.local_frame_idx[entity.name] += 1
 
+        self.update_object_distances(depth_image_m)
+
         # Build visualization
         self.build_frame_with_masks_and_centers(original_frame)
         return self.environment_description_list, cv.cvtColor(
             self.frame_with_masks_and_centers, cv.COLOR_RGB2BGR
         )
+
+    def update_object_distances(self, depth_image_m=None, entities=None):
+        """Update detected entities with robust camera-to-object distance.
+
+        Distance is computed from valid depth pixels in the entity mask when
+        available, then from the central part of the bounding box as fallback.
+        This enriches perception metadata and provides the depth used by the
+        pixel-to-camera projection path.
+        """
+        if depth_image_m is not None:
+            self.depth_image_m = depth_image_m
+
+        entity_list = entities if entities is not None else self.environment_description_list
+        for entity in entity_list:
+            if not entity.found or (entity.bbox is None and entity.mask is None):
+                entity.reset_distance_estimate()
+                continue
+            estimate = self.distance_estimator.estimate(
+                self.depth_image_m, bbox=entity.bbox, mask=entity.mask
+            )
+            entity.update_distance_estimate(estimate)
+
+    @staticmethod
+    def _resize_mask_to_shape(mask, shape):
+        if mask is None:
+            return None
+        height, width = shape[:2]
+        mask_np = np.asarray(mask)
+        if mask_np.ndim == 3:
+            mask_np = np.squeeze(mask_np)
+        if mask_np.ndim != 2:
+            return None
+        if mask_np.shape[:2] != (height, width):
+            mask_np = cv.resize(
+                mask_np.astype(np.uint8),
+                (width, height),
+                interpolation=cv.INTER_NEAREST,
+            )
+        return mask_np
 
     def build_frame_with_masks_and_centers(self, original_frame):
         """
@@ -252,6 +302,7 @@ class Perception:
         bboxes = []
         centers = []
         robot_coords = []
+        distance_labels = []
         for entity in self.environment_description_list:
             if not entity.found or entity.mask is None or not entity.tracked:
                 continue
@@ -260,6 +311,10 @@ class Perception:
             centers.append(entity.pixel_pos)
             bboxes.append(entity.bbox)
             robot_coords.append(entity.robot_frame_pos)
+            if entity.distance_valid and entity.distance_m is not None:
+                distance_labels.append(f"d={entity.distance_m:.2f}m")
+            else:
+                distance_labels.append("")
             # print(f"Entity '{entity.name}' at pixel {entity.pixel_pos} and robot frame {entity.robot_frame_pos}")
 
         # Ensure frame is BGR uint8
@@ -294,8 +349,8 @@ class Perception:
         )
 
         # Draw bounding boxes, centroids and labels
-        for bbox, label, (x, y), robot_coord in zip(
-            bboxes, labels, centers, robot_coords
+        for bbox, label, (x, y), robot_coord, distance_label in zip(
+            bboxes, labels, centers, robot_coords, distance_labels
         ):
             x0, y0, x1, y1 = map(int, bbox)
             cv.rectangle(blended, (x0, y0), (x1, y1), (0, 255, 255), 2)  # yellow box
@@ -311,18 +366,32 @@ class Perception:
                 2,
                 cv.LINE_AA,
             )
-            coord_text = f"({robot_coord[0]*1000:.0f}, {robot_coord[1]*1000:.0f}, {robot_coord[2]*1000:.0f})mm"
-            wrapped_text = textwrap.fill(coord_text, width=30)
-            cv.putText(
-                blended,
-                wrapped_text,
-                (x + 10, y + 10),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.4,
-                (0, 0, 255),
-                1,
-                cv.LINE_AA,
-            )
+            text_y = y + 10
+            if robot_coord is not None:
+                coord_text = f"({robot_coord[0]*1000:.0f}, {robot_coord[1]*1000:.0f}, {robot_coord[2]*1000:.0f})mm"
+                wrapped_text = textwrap.fill(coord_text, width=30)
+                cv.putText(
+                    blended,
+                    wrapped_text,
+                    (x + 10, text_y),
+                    cv.FONT_HERSHEY_SIMPLEX,
+                    0.4,
+                    (0, 0, 255),
+                    1,
+                    cv.LINE_AA,
+                )
+                text_y += 18
+            if distance_label:
+                cv.putText(
+                    blended,
+                    distance_label,
+                    (x + 10, text_y),
+                    cv.FONT_HERSHEY_SIMPLEX,
+                    0.4,
+                    (255, 0, 0),
+                    1,
+                    cv.LINE_AA,
+                )
 
         # Save result (keep as RGB for consistency with self.image)
         self.frame_with_masks_and_centers = blended
@@ -377,8 +446,10 @@ class Perception:
         image_np = np.array(image_pil)
 
         imgs_seg = []
+        raw_masks = []
         centers = []
         bboxes = []  # store bounding boxes from segmentation
+        segmented_entities = []
 
         # Loop over each entity individually
         for entity in self.environment_description_list:
@@ -410,6 +481,8 @@ class Perception:
             # Store 2D center
             centers.append([center[0], center[1]])
             bboxes.append(bbox)  # save bbox for tracker initialization
+            raw_masks.append(best_mask.copy())
+            segmented_entities.append(entity)
 
             # Draw box+center on mask for visualization
             vis = best_mask.copy()
@@ -424,7 +497,7 @@ class Perception:
 
         # Rescale centers and bboxes back to original image dimensions
         orig_w, orig_h = self.image.size
-        mask_h, mask_w = imgs_seg[0].shape[:2] if imgs_seg else (1, 1)
+        mask_h, mask_w = raw_masks[0].shape[:2] if raw_masks else (1, 1)
         final_img = image_np.copy()
         for i, c in enumerate(centers):
             c[0] = c[0] * orig_w / mask_w
@@ -440,10 +513,19 @@ class Perception:
             cv.circle(final_img, (int(c[0]), int(c[1])), 20, (255, 0, 0), -1)
 
         # Update entity positions, masks and bboxes
-        for i, entity in enumerate(self.environment_description_list):
-            entity.update_position((int(centers[i][0]), int(centers[i][1])))
-            entity.bbox = bboxes[i]
-            entity.mask = imgs_seg[i]
+        for entity, center, bbox, raw_mask in zip(
+            segmented_entities, centers, bboxes, raw_masks
+        ):
+            mask = self._resize_mask_to_shape(raw_mask, image_np.shape)
+            estimate = self.distance_estimator.estimate(
+                self.depth_image_m, bbox=bbox, mask=mask
+            )
+            entity.update_position(
+                (int(center[0]), int(center[1])),
+                bbox=bbox,
+                mask=mask,
+                distance_estimate=estimate,
+            )
 
         # Build composite frame with masks and centers
         self.build_frame_with_masks_and_centers(image_np)
@@ -494,8 +576,18 @@ class Perception:
 
         # After computing mask and bbox
         entity = Entity(entity_name, self.robot_camera)
-        entity.update_position((int(center[0]), int(center[1])))
-        entity.mask = best_mask
+        mask = self._resize_mask_to_shape(
+            best_mask, (self.image.size[1], self.image.size[0])
+        )
+        estimate = self.distance_estimator.estimate(
+            self.depth_image_m, bbox=bbox, mask=mask
+        )
+        entity.update_position(
+            (int(center[0]), int(center[1])),
+            bbox=bbox,
+            mask=mask,
+            distance_estimate=estimate,
+        )
 
         # Initialize EdgeTam session
         session = self.edgetam_processor.init_video_session(
@@ -528,7 +620,9 @@ class Perception:
 
         return True
 
-    def run(self, image):
+    def run(self, image, depth_image_m=None):
+        self.depth_image_m = depth_image_m
+
         # Convert BGR (OpenCV) to RGB
         self.image = Image.fromarray(cv.cvtColor(image, cv.COLOR_BGR2RGB))
 
@@ -548,6 +642,10 @@ class Perception:
         # Segmentation
         print("Starting Segmentation")
         self.segmentation()
+
+        # Estimate camera-to-object distance when depth is available.
+        self.update_object_distances(depth_image_m)
+        self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
 
         # Initialize trackers
         self.initialize_trackers()

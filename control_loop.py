@@ -54,9 +54,9 @@ class ControlLoop:
         )
         print("Control loop initialized")
 
-    def perception_run(self, image):
+    def perception_run(self, image, depth_image_m=None):
         environment_description_list, vlm_raw_output, frame_with_masks_and_centers = (
-            self.perception.run(image)
+            self.perception.run(image, depth_image_m=depth_image_m)
         )
         return (
             environment_description_list,

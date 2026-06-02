@@ -188,7 +188,9 @@ class SVLR:
     def process_vlm(self):
         self.perception_pipeline_is_running = True
         self.objects_found, self.vlm_output, self.frame_with_masks_and_centers = (
-            self.controller.perception_run(self.camera_frame)
+            self.controller.perception_run(
+                self.camera_frame, depth_image_m=self.depth_image_m
+            )
         )
         self.robot_controller.perception_pipeline_has_run = True
         print("VLM processing done")
@@ -274,7 +276,9 @@ class SVLR:
                 self.robot_controller.perception_pipeline_has_run is True
             ):  # and not (self.simulation_mode and not self.args.use_camera_in_simulation):
                 self.objects_found, self.frame_with_masks_and_centers = (
-                    self.controller.perception.update_trackers(self.camera_frame)
+                    self.controller.perception.update_trackers(
+                        self.camera_frame, depth_image_m=self.depth_image_m
+                    )
                 )
 
             yield (

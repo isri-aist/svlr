@@ -41,7 +41,25 @@ class RobotCamera:
             data["distortion_coefficients"]["data"], dtype=float
         ).reshape(5)
 
-    def pixel_to_camera_coordinates(self, pixel_pose: list) -> list:
+    def _configured_depth(self) -> float:
+        if self.depth_camera_flag and self.ros_depth > 0.0:
+            return float(self.ros_depth)
+        return float(self.robot_info["eye_to_hand"]["depth"])
+
+    @staticmethod
+    def _valid_depth(value) -> bool:
+        try:
+            depth = float(value)
+        except (TypeError, ValueError):
+            return False
+        return bool(np.isfinite(depth) and depth > 0.0)
+
+    def _projection_depth(self, projection_depth_m=None) -> float:
+        if self._valid_depth(projection_depth_m):
+            return float(projection_depth_m)
+        return self._configured_depth()
+
+    def pixel_to_camera_coordinates(self, pixel_pose: list, projection_depth_m=None) -> list:
         if self.node:
             # print("Getting 3D point from ROS pointcloud...")
             pc_msg = self.node.get_pointcloud_message(timeout_sec=0.1)
@@ -57,11 +75,9 @@ class RobotCamera:
                     self.depth_camera_flag = True
                     return camera_pose
 
-        # Depth of the object in meters
-        if self.depth_camera_flag:
-            depth = self.ros_depth
-        else:
-            depth = self.robot_info["eye_to_hand"]["depth"]
+        # Depth of the object in meters. RGB-D perception can pass a measured
+        # mask/bbox depth; the configured eye_to_hand.depth remains the fallback.
+        depth = self._projection_depth(projection_depth_m)
 
         k1, k2, p1, p2, k3 = self.dist_coeffs
 
@@ -143,7 +159,7 @@ class RobotCamera:
 
         return robot_pose
 
-    def pixel_to_robot(self, pixel_pose: list) -> list:
+    def pixel_to_robot(self, pixel_pose: list, projection_depth_m=None) -> list:
         self.depth_camera_flag = False
         if self.node:
             print("Getting 3D point from ROS pointcloud...")
@@ -159,12 +175,18 @@ class RobotCamera:
                     print(f"3D point from ROS pointcloud: {camera_pose}")
                     self.depth_camera_flag = True
                 else:
-                    camera_pose = self.pixel_to_camera_coordinates(pixel_pose)
+                    camera_pose = self.pixel_to_camera_coordinates(
+                        pixel_pose, projection_depth_m=projection_depth_m
+                    )
             else:
-                camera_pose = self.pixel_to_camera_coordinates(pixel_pose)
+                camera_pose = self.pixel_to_camera_coordinates(
+                    pixel_pose, projection_depth_m=projection_depth_m
+                )
         else:
             print("No ROS node available, using camera model for 3D point computation.")
-            camera_pose = self.pixel_to_camera_coordinates(pixel_pose)
+            camera_pose = self.pixel_to_camera_coordinates(
+                pixel_pose, projection_depth_m=projection_depth_m
+            )
 
         robot_pose = self.camera_to_robot(camera_pose)
         return robot_pose
