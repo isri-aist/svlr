@@ -8,6 +8,7 @@ import os
 
 class RobotCamera:
     def __init__(self, args: argparse.Namespace, node=None):
+        self.args = args
         self.robot_name = args.robot_name
         self.use_camera_without_ros = args.use_camera_without_ros
         self.depth_camera_flag = args.use_depth_camera
@@ -19,27 +20,41 @@ class RobotCamera:
         else:
             self.node = None
 
-        data = {
-            "camera_matrix": {"data": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
-        }
+        self.camera_matrix = None
+        self.dist_coeffs = None
+        self._load_optional_legacy_calibration()
+
+    def _load_optional_legacy_calibration(self) -> None:
+        """Load calibration.yaml when present, but do not require it.
+
+        RGB-D setups can provide runtime intrinsics through args.camera_intrinsics.
+        calibration.yaml is kept as a legacy fallback for existing workflows.
+        """
         yaml_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             "calibration.yaml",
         )
-        # Check if the file exists
         if not os.path.exists(yaml_path):
-            raise FileNotFoundError(
-                f"File {yaml_path} not found, please calibrate the camera, and add the calibration.yaml file at the root of the project."
+            print(
+                f"File {yaml_path} not found; using runtime camera intrinsics "
+                "when available."
             )
+            return
 
         with open(yaml_path, "r") as f:
-            data = yaml.safe_load(f)
-        self.camera_matrix = np.array(
-            data["camera_matrix"]["data"], dtype=float
-        ).reshape(3, 3)
-        self.dist_coeffs = np.array(
-            data["distortion_coefficients"]["data"], dtype=float
-        ).reshape(5)
+            data = yaml.safe_load(f) or {}
+
+        try:
+            self.camera_matrix = np.array(
+                data["camera_matrix"]["data"], dtype=float
+            ).reshape(3, 3)
+            self.dist_coeffs = np.array(
+                data["distortion_coefficients"]["data"], dtype=float
+            ).reshape(5)
+        except Exception as exc:
+            print(f"Ignoring invalid calibration.yaml ({type(exc).__name__}: {exc})")
+            self.camera_matrix = None
+            self.dist_coeffs = None
 
     def _configured_depth(self) -> float:
         if self.depth_camera_flag and self.ros_depth > 0.0:
@@ -59,24 +74,47 @@ class RobotCamera:
             return float(projection_depth_m)
         return self._configured_depth()
 
-    def pixel_to_camera_coordinates(self, pixel_pose: list, projection_depth_m=None) -> list:
-        if self.node:
-            # print("Getting 3D point from ROS pointcloud...")
-            pc_msg = self.node.get_pointcloud_message(timeout_sec=0.1)
-            if pc_msg:
-                # print("3D point from ROS pointcloud:")
-                point = self.node.get_3d_point_from_pixel(
-                    pc_msg, pixel_pose[0], pixel_pose[1]
-                )
-                if point:
-                    camera_pose = point
-                    self.ros_depth = point[2]
-                    # print(f"3D point from ROS pointcloud: {camera_pose}")
-                    self.depth_camera_flag = True
-                    return camera_pose
+    @staticmethod
+    def _intrinsics_value(intrinsics, name):
+        if intrinsics is None:
+            return None
+        if isinstance(intrinsics, dict):
+            return intrinsics.get(name)
+        return getattr(intrinsics, name, None)
 
-        # Depth of the object in meters. RGB-D perception can pass a measured
-        # mask/bbox depth; the configured eye_to_hand.depth remains the fallback.
+    def _current_intrinsics(self):
+        return getattr(self.args, "camera_intrinsics", None)
+
+    def _runtime_intrinsics_point(self, pixel_pose: list, projection_depth_m=None):
+        intrinsics = self._current_intrinsics()
+        if intrinsics is None:
+            return None
+
+        fx = self._intrinsics_value(intrinsics, "fx")
+        fy = self._intrinsics_value(intrinsics, "fy")
+        cx = self._intrinsics_value(intrinsics, "ppx")
+        cy = self._intrinsics_value(intrinsics, "ppy")
+        if fx is None or fy is None or cx is None or cy is None:
+            return None
+
+        fx = float(fx)
+        fy = float(fy)
+        cx = float(cx)
+        cy = float(cy)
+        if fx == 0.0 or fy == 0.0:
+            return None
+
+        depth = self._projection_depth(projection_depth_m)
+        u = float(pixel_pose[0])
+        v = float(pixel_pose[1])
+        x = (u - cx) / fx
+        y = (v - cy) / fy
+        return np.array([x * depth, y * depth, depth], dtype=float)
+
+    def _legacy_calibrated_point(self, pixel_pose: list, projection_depth_m=None):
+        if self.camera_matrix is None or self.dist_coeffs is None:
+            return None
+
         depth = self._projection_depth(projection_depth_m)
 
         k1, k2, p1, p2, k3 = self.dist_coeffs
@@ -121,6 +159,42 @@ class RobotCamera:
 
         return np.array([x_3d, y_3d, z_3d])
 
+    def pixel_to_camera_coordinates(self, pixel_pose: list, projection_depth_m=None) -> list:
+        if self.node:
+            # print("Getting 3D point from ROS pointcloud...")
+            pc_msg = self.node.get_pointcloud_message(timeout_sec=0.1)
+            if pc_msg:
+                # print("3D point from ROS pointcloud:")
+                point = self.node.get_3d_point_from_pixel(
+                    pc_msg, pixel_pose[0], pixel_pose[1]
+                )
+                if point:
+                    camera_pose = point
+                    self.ros_depth = point[2]
+                    # print(f"3D point from ROS pointcloud: {camera_pose}")
+                    self.depth_camera_flag = True
+                    return camera_pose
+
+        # Preferred RGB-D path: use runtime intrinsics from the current camera
+        # frame. This avoids requiring calibration.yaml for D405/webserver setups.
+        camera_pose = self._runtime_intrinsics_point(
+            pixel_pose, projection_depth_m=projection_depth_m
+        )
+        if camera_pose is not None:
+            return camera_pose
+
+        # Legacy fallback: keep calibration.yaml support for older workflows.
+        camera_pose = self._legacy_calibrated_point(
+            pixel_pose, projection_depth_m=projection_depth_m
+        )
+        if camera_pose is not None:
+            return camera_pose
+
+        # Last resort: no intrinsics available. Keep the pipeline alive, but do
+        # not invent calibrated X/Y coordinates.
+        depth = self._projection_depth(projection_depth_m)
+        return np.array([0.0, 0.0, depth], dtype=float)
+
     def camera_to_robot(self, camera_pose: list) -> list:
         robot_init_pose = self.robot_info["init_pose"]["pos_end_effector"]
         robot_pose = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # [x, y, z, rx, ry, rz, rw]
@@ -146,10 +220,13 @@ class RobotCamera:
         robot_pose[1] = (
             -y_camera_pose + y_robot_last_pose + self.robot_info["eye_to_hand"]["dy"]
         )  # y
-        if self.depth_camera_flag:
-            robot_pose[2] = camera_pose[2] - self.robot_last_pose[2]  # z
-        else:
-            robot_pose[2] = -camera_pose[2] + self.robot_last_pose[2]  # z
+        # Keep the same SVLR robot-frame Z convention for both
+        # calibration.yaml and runtime camera intrinsics.
+        robot_pose[2] = (
+            -float(camera_pose[2])
+            + float(self.robot_last_pose[2])
+            + float(self.robot_info["eye_to_hand"].get("dz", 0.0))
+        )
 
         # For the moment we fix the Z manually (no depth with camera), so we keep the same Z
         # robot_pose[2] = camera_pose[2] + self.robot_info["eye_to_hand"]["dz"]  # z
