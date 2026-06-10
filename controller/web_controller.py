@@ -2,6 +2,8 @@ import json
 
 import requests
 
+from controller.action_transport import ActionSendGate, normalize_action_payload
+
 from controller.camera import CameraFrame, RemoteRGBDFrameSource, create_local_frame_source
 from controller.controller import RobotController
 
@@ -30,6 +32,7 @@ class WebRobotController(RobotController):
     ):
         self.base_url = base_url.rstrip("/")
         self._end_action = False
+        self._action_send_gate = ActionSendGate()
 
         if use_local_camera:
             self.camera_source = create_local_frame_source(
@@ -62,6 +65,7 @@ class WebRobotController(RobotController):
             return False
 
     def reset_end_action(self) -> None:
+        self.clear_action_send_gate()
         try:
             requests.post(f"{self.base_url}/reset_end_action", timeout=1.0)
         except requests.RequestException:
@@ -79,33 +83,31 @@ class WebRobotController(RobotController):
         except requests.RequestException:
             return None
 
-    def send_actions(self, action) -> None:
-        if action is None:
-            return
-        try:
-            # Handle list of actions - take the first one
-            if isinstance(action, list):
-                if len(action) == 0:
-                    return
-                payload = action[0]  # Extract the dict from the list
-            elif isinstance(action, dict):
-                payload = action
-            elif isinstance(action, str):
-                # Try to parse JSON string
-                try:
-                    payload = json.loads(action)
-                    if isinstance(payload, list) and len(payload) > 0:
-                        payload = payload[0]
-                except json.JSONDecodeError:
-                    print(f"Warning: Failed to parse action string as JSON: {action}")
-                    return
-            else:
-                print(f"Warning: Unexpected action type: {type(action)}")
-                return
+    def send_actions(self, action):
+        """Send one normalized REST action payload, skipping pending duplicates."""
+        payload = normalize_action_payload(action)
+        if payload is None:
+            return None
 
-            requests.post(f"{self.base_url}/send_action", json=payload, timeout=1.0)
+        if self._action_send_gate.is_duplicate(payload):
+            return {"ok": True, "duplicate_skipped": True}
+
+        try:
+            response = requests.post(
+                f"{self.base_url}/send_action", json=payload, timeout=1.0
+            )
+            response.raise_for_status()
         except requests.RequestException as e:
+            self._action_send_gate.clear()
             print(f"Failed to send action: {e}")
+            return {"ok": False, "error": str(e)}
+
+        self._action_send_gate.mark_sent(payload)
+        return {"ok": True, "duplicate_skipped": False}
+
+    def clear_action_send_gate(self) -> None:
+        """Forget the last REST payload used by the duplicate-send guard."""
+        self._action_send_gate.clear()
 
     def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
         return self.camera_source.read()
