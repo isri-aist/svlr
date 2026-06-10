@@ -1,0 +1,3 @@
+[submodule "webserver/pixi_panda_ros2"]
+	path = webserver/pixi_panda_ros2
+	url = https://github.com/Alecbossard/pixi_panda_ros2.git

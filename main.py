@@ -129,6 +129,11 @@ class SVLR:
         # Init ControlLoop
         self.controller = ControlLoop(self.args, node=self.node)
 
+        if self.args.disable_startup_init_pose:
+            print("Startup init_pose disabled by --disable-startup-init-pose")
+        else:
+            self._send_init_pose_on_startup(robot_controller)
+
         self.robot_controller = Controller(
             self.controller, robot_controller=robot_controller
         )
@@ -136,6 +141,82 @@ class SVLR:
     # -------------------------
     # Backend functions
     # -------------------------
+
+    def _build_init_pose_action(self):
+        """Build the startup init action from the selected robot JSON."""
+        robot_info = self.controller.robot_info
+        init_pose = robot_info.get("init_pose", {})
+        pos_end_effector = init_pose.get("pos_end_effector")
+
+        if pos_end_effector is None:
+            print("No init_pose.pos_end_effector found in robot JSON; skipping init.")
+            return None
+
+        action = {"pos_end_effector": list(pos_end_effector)}
+
+        if "gripper" in init_pose:
+            action["gripper"] = init_pose["gripper"]
+        elif "open" in robot_info.get("gripper", {}):
+            action["gripper"] = robot_info["gripper"]["open"]
+
+        return [action]
+
+    def _spin_robot_controller_once(self, robot_controller, timeout_sec: float):
+        """Give transport-specific controllers a chance to receive end_action."""
+        if self.ros_controller_mode:
+            try:
+                import rclpy
+
+                rclpy.spin_once(robot_controller, timeout_sec=timeout_sec)
+                return
+            except Exception as exc:
+                print(f"ROS spin during startup init failed: {exc}")
+
+        time.sleep(timeout_sec)
+
+    def _wait_for_startup_init_done(self, robot_controller, timeout_s: float = 30.0):
+        """Consume the startup init completion signal before normal actions start."""
+        deadline = time.monotonic() + timeout_s
+        poll_interval_s = 0.1
+
+        while time.monotonic() < deadline:
+            if robot_controller.end_action_received():
+                robot_controller.reset_end_action()
+                print("Startup init_pose completed")
+                return True
+            self._spin_robot_controller_once(robot_controller, poll_interval_s)
+
+        robot_controller.reset_end_action()
+        print("Startup init_pose completion not received before timeout; continuing")
+        return False
+
+    def _send_init_pose_on_startup(self, robot_controller):
+        """Send the configured init pose once when SVLR starts.
+
+        The command is built from the active robot JSON, so this remains generic
+        across UR10, SO100, PANDA, and future robots with an init_pose entry.
+        The completion signal is consumed here so the first user action cannot
+        accidentally reuse the startup /end_action flag.
+        """
+        if self.simulation_mode:
+            return
+
+        init_action = self._build_init_pose_action()
+        if init_action is None:
+            return
+
+        print(f"Sending {self.args.robot_name} init_pose on SVLR startup")
+        try:
+            robot_controller.reset_end_action()
+            result = robot_controller.send_actions(init_action)
+            if isinstance(result, dict) and result.get("ok") is False:
+                print(f"Failed to send startup init_pose: {result.get('error')}")
+                robot_controller.reset_end_action()
+                return
+            self._wait_for_startup_init_done(robot_controller)
+        except Exception as exc:
+            robot_controller.reset_end_action()
+            print(f"Failed to send startup init_pose: {exc}")
 
     def process_llm_command(self, prompt):
         self.user_prompt = prompt
@@ -528,6 +609,11 @@ def parser_args():
         "--http_server", type=str, default=None, help="Robot server address"
     )
     parser.add_argument("--port", type=int, default=65500, help="Robot server port")
+    parser.add_argument(
+        "--disable-startup-init-pose",
+        action="store_true",
+        help="Disable sending the configured robot init_pose when SVLR starts.",
+    )
 
     return parser.parse_args()
 
