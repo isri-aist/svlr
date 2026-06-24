@@ -41,8 +41,15 @@ def resize_frame_for_inference(frame):
 
 
 class Perception:
-    def __init__(self, robot_camera: RobotCamera, vlm_name: str, vlm_provider: str):
+    def __init__(
+        self,
+        robot_camera: RobotCamera,
+        vlm_name: str,
+        vlm_provider: str,
+        debug_rgbd: bool = False,
+    ):
         self.robot_camera = robot_camera
+        self.debug_rgbd = bool(debug_rgbd)
         self.vlm_name = vlm_name
         self.vlm_provider = vlm_provider
         if vlm_provider != "Ollama":
@@ -172,6 +179,9 @@ class Perception:
         self.local_frame_idx[entity.name] = 1
 
     def update_trackers(self, frame, depth_image_m=None):
+        if depth_image_m is not None:
+            self.depth_image_m = depth_image_m
+
         frame_np = np.array(
             Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))
         ).copy()
@@ -232,8 +242,9 @@ class Perception:
                 estimate = self.distance_estimator.estimate(
                     self.depth_image_m, bbox=bbox, mask=mask_np
                 )
+                pixel_pos = self._pixel_from_estimate_or_centroid(estimate, centroid)
                 entity.update_position(
-                    (int(centroid[0]), int(centroid[1])),
+                    pixel_pos,
                     bbox=bbox,
                     mask=mask_np,
                     distance_estimate=estimate,
@@ -251,6 +262,53 @@ class Perception:
         self.build_frame_with_masks_and_centers(original_frame)
         return self.environment_description_list, cv.cvtColor(
             self.frame_with_masks_and_centers, cv.COLOR_RGB2BGR
+        )
+
+    @staticmethod
+    def _pixel_from_estimate_or_centroid(estimate, centroid):
+        if (
+            estimate is not None
+            and getattr(estimate, "distance_valid", False)
+            and getattr(estimate, "pixel_pos", None) is not None
+        ):
+            return tuple(int(value) for value in estimate.pixel_pos)
+        return (int(centroid[0]), int(centroid[1]))
+
+    @staticmethod
+    def _format_xyz(values):
+        if values is None:
+            return "None"
+        return "[" + ", ".join(f"{float(value):.4f}" for value in values[:3]) + "]"
+
+    @staticmethod
+    def _format_depth(value):
+        if value is None:
+            return "None"
+        return f"{float(value):.4f}m"
+
+    def _log_rgbd_position_estimate(self, entity, estimate, bbox):
+        if not self.debug_rgbd or estimate is None:
+            return
+
+        bbox_text = "None"
+        if bbox is not None:
+            bbox_text = "[" + ", ".join(f"{float(value):.1f}" for value in bbox) + "]"
+
+        print(
+            "[RGBD estimate] "
+            f"object='{entity.name}' "
+            f"source={getattr(estimate, 'distance_source', 'invalid')} "
+            f"bbox={bbox_text} "
+            f"mask_pixels={getattr(estimate, 'mask_pixel_count', 0)} "
+            f"depth_candidates={getattr(estimate, 'candidate_sample_count', 0)} "
+            f"depth_valid={getattr(estimate, 'raw_valid_sample_count', 0)} "
+            f"depth_used={getattr(estimate, 'distance_sample_count', 0)} "
+            f"valid_ratio={float(getattr(estimate, 'distance_valid_ratio', 0.0)):.3f} "
+            f"depth_median={self._format_depth(getattr(estimate, 'raw_median_m', None))} "
+            f"depth_used_m={self._format_depth(getattr(estimate, 'distance_m', None))} "
+            f"pixel={entity.pixel_pos} "
+            f"camera={self._format_xyz(entity.camera_frame_pos)} "
+            f"robot={self._format_xyz(entity.robot_frame_pos)}"
         )
 
     def update_object_distances(self, depth_image_m=None, entities=None):
@@ -520,12 +578,14 @@ class Perception:
             estimate = self.distance_estimator.estimate(
                 self.depth_image_m, bbox=bbox, mask=mask
             )
+            pixel_pos = self._pixel_from_estimate_or_centroid(estimate, center)
             entity.update_position(
-                (int(center[0]), int(center[1])),
+                pixel_pos,
                 bbox=bbox,
                 mask=mask,
                 distance_estimate=estimate,
             )
+            self._log_rgbd_position_estimate(entity, estimate, bbox)
 
         # Build composite frame with masks and centers
         self.build_frame_with_masks_and_centers(image_np)
@@ -582,12 +642,14 @@ class Perception:
         estimate = self.distance_estimator.estimate(
             self.depth_image_m, bbox=bbox, mask=mask
         )
+        pixel_pos = self._pixel_from_estimate_or_centroid(estimate, center)
         entity.update_position(
-            (int(center[0]), int(center[1])),
+            pixel_pos,
             bbox=bbox,
             mask=mask,
             distance_estimate=estimate,
         )
+        self._log_rgbd_position_estimate(entity, estimate, bbox)
 
         # Initialize EdgeTam session
         session = self.edgetam_processor.init_video_session(

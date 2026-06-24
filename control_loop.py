@@ -41,6 +41,7 @@ class ControlLoop:
             robot_camera=robot_camera,
             vlm_name=self.vlm_name,
             vlm_provider=self.vlm_provider,
+            debug_rgbd=getattr(args, "debug_rgbd_perception", False),
         )
 
         # Initialize the prompt generator

@@ -19,6 +19,10 @@ class Entity:
         self.distance_sample_count = 0
         self.distance_valid_ratio = 0.0
         self.distance_source = "invalid"
+        self.distance_candidate_count = 0
+        self.distance_raw_valid_count = 0
+        self.distance_raw_median_m = None
+        self.distance_mask_pixel_count = 0
 
     def __str__(self):
         if self.distance_valid and self.distance_m is not None:
@@ -41,6 +45,10 @@ class Entity:
         self.distance_sample_count = int(estimate.distance_sample_count)
         self.distance_valid_ratio = float(estimate.distance_valid_ratio)
         self.distance_source = getattr(estimate, "distance_source", "invalid")
+        self.distance_candidate_count = int(getattr(estimate, "candidate_sample_count", 0))
+        self.distance_raw_valid_count = int(getattr(estimate, "raw_valid_sample_count", 0))
+        self.distance_raw_median_m = getattr(estimate, "raw_median_m", None)
+        self.distance_mask_pixel_count = int(getattr(estimate, "mask_pixel_count", 0))
 
     def reset_distance_estimate(self):
         self.distance_m = None
@@ -48,6 +56,10 @@ class Entity:
         self.distance_sample_count = 0
         self.distance_valid_ratio = 0.0
         self.distance_source = "invalid"
+        self.distance_candidate_count = 0
+        self.distance_raw_valid_count = 0
+        self.distance_raw_median_m = None
+        self.distance_mask_pixel_count = 0
 
     def update_position(
         self,

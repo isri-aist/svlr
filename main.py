@@ -614,6 +614,11 @@ def parser_args():
         action="store_true",
         help="Disable sending the configured robot init_pose when SVLR starts.",
     )
+    parser.add_argument(
+        "--debug-rgbd-perception",
+        action="store_true",
+        help="Print detailed RGB-D object position estimation logs.",
+    )
 
     return parser.parse_args()
 
