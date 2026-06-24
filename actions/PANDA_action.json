@@ -12,6 +12,8 @@
   },
 
   "place_approach_height_m": 0.08,
+  "press_contact_offset_m": 0.025,
+  "press_depth_m": 0.01,
 
   "eye_to_hand": {
     "dx": 0.07,
@@ -34,6 +36,18 @@
         {
           "type": "array of two strings",
           "description": "[object to pick name, destination object name]",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "press",
+      "program": "PANDA_press_button",
+      "description": "Presses a button by moving safely above it, going to a configured contact height, moving down by a small configured depth, and retracting.",
+      "parameters": [
+        {
+          "type": "array of one string",
+          "description": "[button object name]",
           "required": true
         }
       ]

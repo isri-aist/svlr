@@ -25,6 +25,12 @@ class PANDAActions(RobotActions):
         self.place_approach_height_m = float(
             self.robot_info.get("place_approach_height_m", 0.08)
         )
+        self.press_contact_offset_m = float(
+            self.robot_info.get("press_contact_offset_m", 0.025)
+        )
+        self.press_depth_m = float(
+            self.robot_info.get("press_depth_m", 0.01)
+        )
 
     # ----------------------------------------------------------------------------------------
     # Low-level motion actions.
@@ -81,6 +87,34 @@ class PANDAActions(RobotActions):
             }
         ]
 
+    def low_level_go_press_contact(self, entity: Entity):
+        """Move close to the estimated button height before pressing.
+
+        The contact offset is relative to the detected button Z and is kept in
+        the robot JSON because it depends on the tool geometry and scene setup.
+        """
+        target_pos = [float(value) for value in entity.robot_frame_pos[:3]]
+        target_pos[2] = target_pos[2] + self.press_contact_offset_m
+        target_pos[2] = min(max(target_pos[2], self.z_min), self.z_max)
+
+        return [
+            {
+                "pos_end_effector": [*target_pos, *self.quaternion],
+            }
+        ]
+
+    def low_level_go_press_down(self, entity: Entity):
+        """Press the button by moving down from the configured contact height."""
+        target_pos = [float(value) for value in entity.robot_frame_pos[:3]]
+        target_pos[2] = target_pos[2] + self.press_contact_offset_m - self.press_depth_m
+        target_pos[2] = min(max(target_pos[2], self.z_min), self.z_max)
+
+        return [
+            {
+                "pos_end_effector": [*target_pos, *self.quaternion],
+            }
+        ]
+
     def low_level_go_init(self):
         return [
             {
@@ -109,6 +143,65 @@ class PANDAActions(RobotActions):
 
     # ----------------------------------------------------------------------------------------
     # High-level actions.
+
+    def press(self, button_entity: Entity):
+        """Press a button using a short vertical motion.
+
+        The LLM chooses the button entity. This method only executes a Panda
+        motion primitive: move safely above the button, close the gripper, move
+        to a configured contact height, press down by a small configured depth,
+        retract, reopen the gripper, and return to init pose.
+        """
+        return [
+            {
+                "function": "go_high",
+                "params": [button_entity],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "close_gripper",
+                "params": [],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_press_contact",
+                "params": [button_entity],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_press_down",
+                "params": [button_entity],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_press_contact",
+                "params": [button_entity],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_high",
+                "params": [button_entity],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "open_gripper",
+                "params": [],
+                "entity": button_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_init",
+                "params": [],
+                "entity": button_entity,
+                "tracking": False,
+            },
+        ]
 
     def pick_and_place(self, pick_entity: Entity, place_entity: Entity):
         return [
