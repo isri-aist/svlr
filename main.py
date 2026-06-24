@@ -1,6 +1,7 @@
 import argparse
 import os
 import time
+import warnings
 
 from controller.controller import Controller
 
@@ -45,6 +46,9 @@ class SVLR:
         self.depth_frame = None
         self.camera_intrinsics = None
         self.action_progress = ""
+        self.depth_temporal_window = 5
+        self._depth_history = []
+        self.debug_rgbd_perception = bool(getattr(self.args, "debug_rgbd_perception", False))
 
         self.simulation_mode = False
         self.ros_controller_mode = False
@@ -268,9 +272,10 @@ class SVLR:
 
     def process_vlm(self):
         self.perception_pipeline_is_running = True
+        depth_for_perception = self._temporal_median_depth_for_perception()
         self.objects_found, self.vlm_output, self.frame_with_masks_and_centers = (
             self.controller.perception_run(
-                self.camera_frame, depth_image_m=self.depth_image_m
+                self.camera_frame, depth_image_m=depth_for_perception
             )
         )
         self.robot_controller.perception_pipeline_has_run = True
@@ -281,6 +286,58 @@ class SVLR:
     # -------------------------
     # Camera generator
     # -------------------------
+    def _normalize_depth_for_history(self, depth_image_m):
+        if depth_image_m is None:
+            return None
+
+        depth = np.asarray(depth_image_m, dtype=np.float32)
+        if depth.ndim == 3 and depth.shape[-1] == 1:
+            depth = depth[:, :, 0]
+        if depth.ndim != 2:
+            return None
+        return depth.copy()
+
+    def _update_depth_history(self, depth_image_m):
+        depth = self._normalize_depth_for_history(depth_image_m)
+        if depth is None:
+            return
+
+        if self._depth_history and self._depth_history[-1].shape != depth.shape:
+            self._depth_history.clear()
+
+        self._depth_history.append(depth)
+        if len(self._depth_history) > self.depth_temporal_window:
+            self._depth_history = self._depth_history[-self.depth_temporal_window :]
+
+    def _temporal_median_depth_for_perception(self):
+        current_depth = self._normalize_depth_for_history(self.depth_image_m)
+        if current_depth is None:
+            return self.depth_image_m
+
+        compatible_depths = [
+            depth for depth in self._depth_history if depth.shape == current_depth.shape
+        ]
+        if len(compatible_depths) < 2:
+            return self.depth_image_m
+
+        stack = np.stack(compatible_depths, axis=0).astype(np.float32)
+        valid = np.isfinite(stack) & (stack > 0.0)
+        valid_count = np.sum(valid, axis=0)
+        stack = np.where(valid, stack, np.nan)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            depth_median = np.nanmedian(stack, axis=0).astype(np.float32)
+
+        depth_median[valid_count == 0] = 0.0
+
+        if self.debug_rgbd_perception:
+            print(
+                f"[RGBD temporal] using median depth over {len(compatible_depths)} "
+                "recent frames for perception"
+            )
+        return depth_median
+
     def _depth_to_display_image(self, depth_image_m):
         if depth_image_m is None:
             return None
@@ -318,6 +375,7 @@ class SVLR:
         self.depth_image_m = camera_frame.depth_image_m
         self.depth_frame = camera_frame.depth_frame
         self.camera_intrinsics = camera_frame.intrinsics
+        self._update_depth_history(self.depth_image_m)
 
         # Keep the argparse object visible to downstream code without changing
         # perception/control logic in this PR.
