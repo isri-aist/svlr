@@ -137,7 +137,13 @@ class RobotActions:
             if self.all_actions_finished:
                 self.all_actions_finished = False
                 self.current_action_step = 0
-                self.action_step = len(actions)
+                self.action_step = 0
+
+            # Multiple high-level actions can be queued from one LLM plan.
+            # Count every low-level command, not only the first high-level
+            # action, otherwise execution stops after the first action.
+            self.action_step += len(actions)
+
             for action in actions:
                 self.robot_actions.append(action)
         else:
