@@ -8,16 +8,25 @@ import json
 import re
 import os
 
-from typing import List
+from typing import List, Optional
+
+from src.world_memory import WorldMemory
 
 
 class ActionManager:
-    def __init__(self, robot_info: dict, perception: Perception):
+    def __init__(
+        self,
+        robot_info: dict,
+        perception: Perception,
+        world_memory: Optional[WorldMemory] = None,
+    ):
         self.robot_info = robot_info
         self.robot_actions = self.robot_info["actions"]
         self.robot_actions_name = [action["name"] for action in self.robot_actions]
         self.robot_action_class = call_robot_class(self.robot_info["robot_name"])
         self.perception = perception
+        self.world_memory = world_memory or WorldMemory()
+        self.pending_memory_updates = []
 
         # Initialize the similarity model
         model_path = os.path.join(
@@ -37,6 +46,8 @@ class ActionManager:
         environment_description_list: List[Entity],
     ):
         action_list = []
+        self.pending_memory_updates = []
+        self.world_memory.update_from_observation(environment_description_list)
         llm_output_action_list = parse_action_text(action_text=action_text)
         print(f"Actions found in the LLM Response:\n{llm_output_action_list}")
 
@@ -76,6 +87,7 @@ class ActionManager:
 
             print(f"Formatted Action: {action_name}, Parameters: {parameters}")
             action_list.append({"action": action_name, "param": parameters})
+            self._remember_pending_action(action_name, parameters)
 
         for executable_action in action_list:
             if executable_action["param"] is None:
@@ -86,6 +98,59 @@ class ActionManager:
             self.robot_action_class.add_actions(executable_action["action"], *param)
 
         self.robot_action_class.action_finished = False
+
+    def _remember_pending_action(self, action_name: str, parameters):
+        if action_name == "pick_and_place" and parameters and len(parameters) >= 2:
+            picked_object = parameters[0]
+            destination_object = parameters[1]
+            if picked_object is not None and destination_object is not None:
+                self.pending_memory_updates.append(
+                    {
+                        "action": "pick_and_place",
+                        "object": picked_object.name,
+                        "destination": destination_object.name,
+                        "object_position_before_pick": self._position_from_entity(picked_object),
+                        "destination_position": self._position_from_entity(destination_object),
+                    }
+                )
+        elif action_name == "press" and parameters and len(parameters) >= 1:
+            target = parameters[0]
+            if target is not None:
+                self.pending_memory_updates.append(
+                    {
+                        "action": "press",
+                        "target": target.name,
+                    }
+                )
+
+    def commit_completed_actions(self):
+        if not self.pending_memory_updates:
+            return
+
+        for pending_update in self.pending_memory_updates:
+            if pending_update["action"] == "pick_and_place":
+                self.world_memory.apply_successful_pick_and_place(
+                    object_name=pending_update["object"],
+                    destination_name=pending_update["destination"],
+                    object_position_before_pick=pending_update.get("object_position_before_pick"),
+                    destination_position=pending_update.get("destination_position"),
+                )
+            elif pending_update["action"] == "press":
+                self.world_memory.apply_successful_press(pending_update["target"])
+
+        self.pending_memory_updates = []
+        print("World memory updated after successful action sequence")
+        print(self.world_memory.to_prompt())
+
+    @staticmethod
+    def _position_from_entity(entity: Entity):
+        position = getattr(entity, "robot_frame_pos", None)
+        if position is None:
+            return None
+        try:
+            return [float(value) for value in list(position)[:3]]
+        except (TypeError, ValueError):
+            return None
 
     def action_tracking(self, environment_description_list: List[Entity]):
         """Update current action_dict_list with the robot coordinates of the objects in the environment based on the latest perception results."""

@@ -2,6 +2,7 @@ from src.llm import LLM
 from src.perception import Perception
 from src.prompt_generator import PromptGenerator
 from src.action import ActionManager
+from src.world_memory import WorldMemory
 from tools.read_json import read_robot_json
 from tools.robot_tool import RobotCamera
 from src.entity import Entity
@@ -44,14 +45,21 @@ class ControlLoop:
             debug_rgbd=getattr(args, "debug_rgbd_perception", False),
         )
 
+        # Initialize world memory shared by the prompt generator and action manager
+        self.world_memory = WorldMemory()
+
         # Initialize the prompt generator
         self.prompt_generator = PromptGenerator(
-            robot_info=self.robot_info, perception=self.perception
+            robot_info=self.robot_info,
+            perception=self.perception,
+            world_memory=self.world_memory,
         )
 
         # Initialize action
         self.action = ActionManager(
-            robot_info=self.robot_info, perception=self.perception
+            robot_info=self.robot_info,
+            perception=self.perception,
+            world_memory=self.world_memory,
         )
         print("Control loop initialized")
 
@@ -59,6 +67,7 @@ class ControlLoop:
         environment_description_list, vlm_raw_output, frame_with_masks_and_centers = (
             self.perception.run(image, depth_image_m=depth_image_m)
         )
+        self.world_memory.update_from_observation(environment_description_list)
         return (
             environment_description_list,
             vlm_raw_output,
@@ -99,7 +108,10 @@ class ControlLoop:
         return self.action.robot_action_class.current_action()
 
     def action_step_success(self):
-        return self.action.robot_action_class.action_step_success()
+        all_steps_successful = self.action.robot_action_class.action_step_success()
+        if all_steps_successful:
+            self.action.commit_completed_actions()
+        return all_steps_successful
 
     def get_actions(self):
         return self.action.robot_action_class.action_names
