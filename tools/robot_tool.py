@@ -85,6 +85,84 @@ class RobotCamera:
     def _current_intrinsics(self):
         return getattr(self.args, "camera_intrinsics", None)
 
+    def _current_world_xyz_image(self):
+        return getattr(self.args, "camera_world_xyz_image_m", None)
+
+    @staticmethod
+    def _mask_to_bool(mask, shape):
+        if mask is None:
+            return None
+        arr = np.asarray(mask)
+        if arr.ndim == 3:
+            arr = arr[..., 0]
+        if arr.shape != shape:
+            return None
+        return arr > 0
+
+    def pixel_to_sim_world_robot_pose(self, pixel_pose, mask=None, bbox=None):
+        """Use RMBench/SAPIEN dense per-pixel world XYZ when available.
+
+        This is the clean simulation calibration path. The RMBench bridge sends
+        world_xyz_npy_b64, an HxWx3 float32 array where each valid pixel already
+        contains the point in the simulation/world robot frame. For wrist cameras
+        this is recomputed every frame, so no fixed dx/dy/dz hand calibration is
+        needed.
+
+        Returns a full SVLR robot pose [x,y,z,qx,qy,qz,qw-ish as configured] or
+        None when the payload is unavailable/invalid.
+        """
+        world = self._current_world_xyz_image()
+        if world is None:
+            return None
+        world = np.asarray(world, dtype=np.float32)
+        if world.ndim != 3 or world.shape[-1] != 3:
+            return None
+
+        h, w = world.shape[:2]
+        u = int(round(float(pixel_pose[0])))
+        v = int(round(float(pixel_pose[1])))
+
+        candidates = []
+        mask_bool = self._mask_to_bool(mask, (h, w))
+        if mask_bool is not None and np.any(mask_bool):
+            ys, xs = np.where(mask_bool)
+            pts = world[ys, xs, :]
+            candidates.append(pts)
+
+        if bbox is not None:
+            try:
+                x0, y0, x1, y1 = [int(round(float(x))) for x in bbox]
+                x0, x1 = max(0, min(x0, w - 1)), max(0, min(x1, w))
+                y0, y1 = max(0, min(y0, h - 1)), max(0, min(y1, h))
+                if x1 > x0 and y1 > y0:
+                    candidates.append(world[y0:y1, x0:x1, :].reshape(-1, 3))
+            except Exception:
+                pass
+
+        # Local fallback around the selected pixel.
+        r = 4
+        x0, x1 = max(0, u - r), min(w, u + r + 1)
+        y0, y1 = max(0, v - r), min(h, v + r + 1)
+        if x1 > x0 and y1 > y0:
+            candidates.append(world[y0:y1, x0:x1, :].reshape(-1, 3))
+
+        for pts in candidates:
+            if pts is None or pts.size == 0:
+                continue
+            pts = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
+            valid = np.isfinite(pts).all(axis=1)
+            pts = pts[valid]
+            if pts.size == 0:
+                continue
+            # Robust against boundary pixels and partial masks.
+            xyz = np.nanmedian(pts, axis=0).astype(float)
+            if not np.isfinite(xyz).all():
+                continue
+            robot_init_pose = self.robot_info["init_pose"]["pos_end_effector"]
+            return [float(xyz[0]), float(xyz[1]), float(xyz[2]), *robot_init_pose[3:]]
+
+        return None
+
     def _runtime_intrinsics_point(self, pixel_pose: list, projection_depth_m=None):
         intrinsics = self._current_intrinsics()
         if intrinsics is None:

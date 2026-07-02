@@ -1,0 +1,16 @@
+SVLR/RMBench simulation calibration patch for SVLR.
+
+Changed/added files:
+- main.py
+- controller/camera.py
+- tools/robot_tool.py
+- src/entity.py
+- actions/RMBENCH_action.json
+- actions/RMBENCH_actions.py
+- run_svlr_rmbench.sh
+- README_RMBENCH_SIM_CALIBRATION.md
+
+Main behavior:
+- Adds optional simulation per-pixel world XYZ support.
+- Keeps real Panda calibration fallback unchanged.
+- Adds robot profile RMBENCH for sim frame/home/gripper.

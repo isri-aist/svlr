@@ -25,6 +25,7 @@ class CameraFrame:
     depth_image_m: Any | None = None
     depth_frame: Any | None = None
     intrinsics: Any | None = None
+    world_xyz_image_m: Any | None = None
     camera_name: str = ""
 
 
@@ -224,16 +225,38 @@ class RemoteRGBDFrameSource:
             )
             self._last_warning_time = now
 
+    def _decode_npy_array(self, value, *, expected_ndim: int | None = None):
+        if not value:
+            return None
+        raw = base64.b64decode(str(value).encode("ascii"))
+        arr = np.load(BytesIO(raw), allow_pickle=False).astype(np.float32)
+        if expected_ndim is not None and arr.ndim != expected_ndim:
+            raise RuntimeError(
+                f"Remote RGB-D array expected ndim={expected_ndim}, got shape {arr.shape}"
+            )
+        return arr
+
     def _decode_depth_npy(self, value) -> tuple[Any | None, Any | None]:
         if not value:
             return None, None
-        raw = base64.b64decode(str(value).encode("ascii"))
-        depth = np.load(BytesIO(raw), allow_pickle=False).astype(np.float32)
+        depth = self._decode_npy_array(value)
         if depth.ndim == 3 and depth.shape[-1] == 1:
             depth = depth[:, :, 0]
         if depth.ndim != 2:
             raise RuntimeError(f"Remote RGB-D depth array must be HxW, got shape {depth.shape}")
-        return depth, RemoteRGBDDepthFrame(depth)
+        valid = depth[np.isfinite(depth) & (depth > 0)]
+        # Be tolerant of servers that still send millimeters.
+        if valid.size and float(np.nanmedian(valid)) > 10.0:
+            depth = depth * 0.001
+        return depth.astype(np.float32, copy=False), RemoteRGBDDepthFrame(depth)
+
+    def _decode_world_xyz_npy(self, value) -> Any | None:
+        if not value:
+            return None
+        world = self._decode_npy_array(value, expected_ndim=3)
+        if world.shape[-1] != 3:
+            raise RuntimeError(f"Remote world XYZ array must be HxWx3, got shape {world.shape}")
+        return world.astype(np.float32, copy=False)
 
     def _make_intrinsics(self, data: dict, image_shape) -> SimpleIntrinsics:
         intr = data.get("intrinsics") or {}
@@ -274,11 +297,13 @@ class RemoteRGBDFrameSource:
                 raise RuntimeError("Could not decode remote RGB JPEG")
 
             depth_image_m, depth_frame = self._decode_depth_npy(data.get("depth_npy_b64"))
+            world_xyz_image_m = self._decode_world_xyz_npy(data.get("world_xyz_npy_b64"))
             frame = CameraFrame(
                 color_bgr=color_bgr,
                 depth_image_m=depth_image_m,
                 depth_frame=depth_frame,
                 intrinsics=self._make_intrinsics(data, color_bgr.shape),
+                world_xyz_image_m=world_xyz_image_m,
                 camera_name=data.get("camera_name") or "remote_rgbd",
             )
             self._last_frame = frame

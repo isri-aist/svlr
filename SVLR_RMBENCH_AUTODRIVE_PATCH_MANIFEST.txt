@@ -1,0 +1,12 @@
+SVLR automation helper patch for RMBench
+
+Apply from the SVLR repository root:
+  unzip -o ~/Downloads/svlr_rmbench_autodrive_patch.zip
+
+Modified/added files:
+- main.py
+- run_svlr_rmbench.sh
+- README_RMBENCH_AUTODRIVE.md
+
+Main change:
+- process_vlm explicitly fetches one RGB-D frame before running perception so automated gradio_client calls work without needing a browser tab to stream frames.

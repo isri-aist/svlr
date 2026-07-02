@@ -79,14 +79,28 @@ class Entity:
         if pixel_pos is not None:
             self.found = True
             if self.robot_camera is not None:
-                projection_depth_m = self.distance_m if self.distance_valid else None
-                self.camera_frame_pos = self.robot_camera.pixel_to_camera_coordinates(
-                    list(pixel_pos),
-                    projection_depth_m=projection_depth_m,
-                )
-                self.robot_frame_pos = self.robot_camera.camera_to_robot(
-                    list(self.camera_frame_pos)
-                )
+                # RMBench/SAPIEN simulation can provide a dense per-pixel world XYZ
+                # image. When present, use it directly as the robot-frame target;
+                # this keeps real-robot calibration untouched while making wrist
+                # cameras in simulation robust.
+                sim_pose = None
+                if hasattr(self.robot_camera, "pixel_to_sim_world_robot_pose"):
+                    sim_pose = self.robot_camera.pixel_to_sim_world_robot_pose(
+                        list(pixel_pos), mask=mask, bbox=bbox
+                    )
+
+                if sim_pose is not None:
+                    self.camera_frame_pos = sim_pose[:3]
+                    self.robot_frame_pos = sim_pose
+                else:
+                    projection_depth_m = self.distance_m if self.distance_valid else None
+                    self.camera_frame_pos = self.robot_camera.pixel_to_camera_coordinates(
+                        list(pixel_pos),
+                        projection_depth_m=projection_depth_m,
+                    )
+                    self.robot_frame_pos = self.robot_camera.camera_to_robot(
+                        list(self.camera_frame_pos)
+                    )
             else:
                 print(
                     f"No camera initialized for entity {self.name}, only pixel position updated."

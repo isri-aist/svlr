@@ -270,8 +270,32 @@ class SVLR:
         self.robot_controller.language_pipeline_has_run = True
         return self.llm_output, self.controller.get_readable_actions()
 
+    def _refresh_camera_frame_once(self, timeout_sec: float | None = None) -> bool:
+        """Fetch one frame explicitly before a programmatic VLM call.
+
+        In the normal Gradio UI, demo.load streams frames continuously. When RMBench
+        drives SVLR through gradio_client, no browser has to be open, so the stream may
+        not have populated self.camera_frame yet. This keeps automation reliable without
+        changing the perception pipeline itself.
+        """
+        timeout = self.args.remote_rgbd_timeout if timeout_sec is None else timeout_sec
+        try:
+            camera_frame = self.camera_controller.get_last_frame(timeout_sec=timeout)
+        except Exception as exc:
+            print(f"Failed to refresh camera frame before VLM: {exc}")
+            return False
+
+        self._copy_camera_state(camera_frame)
+        if self.camera_frame is None:
+            print("No camera frame available before VLM")
+            return False
+        return True
+
     def process_vlm(self):
         self.perception_pipeline_is_running = True
+        if not self._refresh_camera_frame_once():
+            self.perception_pipeline_is_running = False
+            return "", []
         depth_for_perception = self._temporal_median_depth_for_perception()
         self.objects_found, self.vlm_output, self.frame_with_masks_and_centers = (
             self.controller.perception_run(
@@ -375,6 +399,7 @@ class SVLR:
         self.depth_image_m = camera_frame.depth_image_m
         self.depth_frame = camera_frame.depth_frame
         self.camera_intrinsics = camera_frame.intrinsics
+        self.camera_world_xyz_image_m = getattr(camera_frame, "world_xyz_image_m", None)
         self._update_depth_history(self.depth_image_m)
 
         # Keep the argparse object visible to downstream code without changing
@@ -382,6 +407,7 @@ class SVLR:
         setattr(self.args, "depth_image_m", self.depth_image_m)
         setattr(self.args, "depth_frame", self.depth_frame)
         setattr(self.args, "camera_intrinsics", self.camera_intrinsics)
+        setattr(self.args, "camera_world_xyz_image_m", self.camera_world_xyz_image_m)
 
     def _show_depth_camera(self):
         return bool(
