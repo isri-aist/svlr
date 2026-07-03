@@ -62,26 +62,14 @@ class ActionManager:
 
             if llm_action["param"] != "None":
                 for llm_parameter in llm_action["param"]:
-                    # parameter_text = name of an entity in the environment_description_list that is the most similar to the llm_parameter
-                    parameter_text = self.most_similar(
-                        target=llm_parameter,
-                        compare_list=[
-                            entity.name for entity in environment_description_list
-                        ],
+                    # Prefer exact unique instance names such as cube_1/cube_2.
+                    # Fall back to simple spatial words (left/right/top/bottom), then
+                    # sentence similarity for legacy prompts.
+                    p = self._match_entity_parameter(
+                        llm_parameter,
+                        environment_description_list,
                     )
-                    # Save the entity corresponding to the parameter text
-                    p = next(
-                        (
-                            ent
-                            for ent in environment_description_list
-                            if ent.name == parameter_text
-                        ),
-                        None,
-                    )
-                    if p is not None:
-                        parameters.append(p)
-                    else:
-                        parameters.append(None)
+                    parameters.append(p)
             else:
                 parameters = None
 
@@ -201,6 +189,91 @@ class ActionManager:
         self.robot_action_class.sync_action(matched_entity)
 
         return True, environment_description_list
+
+    @staticmethod
+    def _normalize_match_text(text: str) -> str:
+        text = str(text or "").strip().lower()
+        text = re.sub(r"[_\-]+", " ", text)
+        text = re.sub(r"[^a-z0-9 ]+", " ", text)
+        text = re.sub(r"\s+", " ", text).strip()
+        return text
+
+    def _match_entity_parameter(
+        self,
+        llm_parameter: str,
+        environment_description_list: List[Entity],
+    ) -> Optional[Entity]:
+        if not environment_description_list:
+            return None
+
+        target_norm = self._normalize_match_text(llm_parameter)
+        if not target_norm:
+            return None
+
+        # 1) Exact match against the executable instance name.
+        for entity in environment_description_list:
+            if target_norm == self._normalize_match_text(entity.name):
+                return entity
+
+        # 2) Spatial disambiguation for LLM outputs such as "left cube".
+        spatial_words = {"left", "right", "top", "bottom", "center", "middle"}
+        requested_spatial = [word for word in spatial_words if word in target_norm.split()]
+        class_candidates = []
+        for entity in environment_description_list:
+            names_to_check = [
+                getattr(entity, "name", ""),
+                getattr(entity, "base_name", ""),
+                getattr(entity, "source_name", ""),
+            ]
+            if any(
+                self._normalize_match_text(name) in target_norm
+                or target_norm in self._normalize_match_text(name)
+                for name in names_to_check
+                if name
+            ):
+                class_candidates.append(entity)
+        if requested_spatial and class_candidates:
+            if "left" in requested_spatial:
+                return min(class_candidates, key=lambda ent: (ent.pixel_pos or (1e9, 1e9))[0])
+            if "right" in requested_spatial:
+                return max(class_candidates, key=lambda ent: (ent.pixel_pos or (-1e9, -1e9))[0])
+            if "top" in requested_spatial:
+                return min(class_candidates, key=lambda ent: (ent.pixel_pos or (1e9, 1e9))[1])
+            if "bottom" in requested_spatial:
+                return max(class_candidates, key=lambda ent: (ent.pixel_pos or (-1e9, -1e9))[1])
+            if "center" in requested_spatial or "middle" in requested_spatial:
+                return sorted(
+                    class_candidates,
+                    key=lambda ent: abs((ent.pixel_pos or (0.5, 0.5))[0] - 0.5)
+                    + abs((ent.pixel_pos or (0.5, 0.5))[1] - 0.5),
+                )[0]
+
+        # 3) If the LLM only says the base class and there are multiple instances,
+        # choose the first deterministic instance rather than failing. The prompt now
+        # tells the LLM to use exact names, but this keeps legacy commands usable.
+        if class_candidates:
+            return sorted(
+                class_candidates,
+                key=lambda ent: getattr(ent, "instance_index", None) or 0,
+            )[0]
+
+        # 4) Legacy sentence similarity over richer instance descriptions.
+        compare_list = []
+        for entity in environment_description_list:
+            compare_list.append(
+                " ".join(
+                    part
+                    for part in [
+                        entity.name,
+                        getattr(entity, "base_name", ""),
+                        getattr(entity, "image_position_hint", ""),
+                    ]
+                    if part
+                )
+            )
+        matched_text = self.most_similar(target=llm_parameter, compare_list=compare_list)
+        matched_index = compare_list.index(matched_text)
+        return environment_description_list[matched_index]
 
     def most_similar(self, target: str, compare_list: list, embedded_compare_list=None):
 

@@ -109,8 +109,6 @@ class Controller:
                 # --- Poll for end-of-action from the robot ---
                 if not self.robot_searching_for_entity and not self.end_action_received:
                     if self.node.end_action_received():
-                        print("End of action received from web server")
-                        self.end_action_received = True
                         self.node.reset_end_action()
                         self.action_size, self.action_counter = (
                             self.controller.action_counter()
@@ -119,16 +117,27 @@ class Controller:
                             f"Action size: {self.action_size}, "
                             f"Action counter: {self.action_counter + 1}"
                         )
-                        all_steps_successful = self.controller.action_step_success()
-                        print("Ready for next action")
-                        if all_steps_successful:
-                            print("All actions are done")
-                            self.controller.perception.reset_all_session()
-                            self.language_pipeline_has_run = False
-                            self.robot_is_idle = True
+
+                        if self.robot_is_idle:
+                            # RMBench publishes end_action=True as a READY signal before
+                            # the first command of an episode. Do not count that as a
+                            # completed low-level action, otherwise SVLR skips waypoint 0.
+                            print("Web server ready; starting first action")
+                            self.robot_is_idle = False
+                            self.end_action_received = False
+                        else:
+                            print("End of action received from web server")
                             self.end_action_received = True
-                            self.perception_pipeline_has_run = False
-                            continue
+                            all_steps_successful = self.controller.action_step_success()
+                            print("Ready for next action")
+                            if all_steps_successful:
+                                print("All actions are done")
+                                self.controller.perception.reset_all_session()
+                                self.language_pipeline_has_run = False
+                                self.robot_is_idle = True
+                                self.end_action_received = True
+                                self.perception_pipeline_has_run = False
+                                continue
 
                 # --- Update robot pose ---
                 if not self.robot_is_idle:

@@ -1,5 +1,6 @@
 from src.llm import LLM
 from src.perception import Perception
+from src.vlm import VLM
 from src.prompt_generator import PromptGenerator
 from src.action import ActionManager
 from src.world_memory import WorldMemory
@@ -28,6 +29,12 @@ class ControlLoop:
 
         self.vlm_name = args.vlm_name
         self.vlm_provider = args.vlm_provider
+        self.vlm_candidate_objects = self._resolve_vlm_candidate_objects(args)
+        if self.vlm_candidate_objects:
+            print(
+                "VLM object hints enabled: "
+                f"{len(self.vlm_candidate_objects)} candidate labels"
+            )
 
         self.llm_is_vlm = True if self.llm_name == self.vlm_name else False
         if self.llm_is_vlm:
@@ -43,6 +50,7 @@ class ControlLoop:
             vlm_name=self.vlm_name,
             vlm_provider=self.vlm_provider,
             debug_rgbd=getattr(args, "debug_rgbd_perception", False),
+            vlm_candidate_objects=self.vlm_candidate_objects,
         )
 
         # Initialize world memory shared by the prompt generator and action manager
@@ -62,6 +70,41 @@ class ControlLoop:
             world_memory=self.world_memory,
         )
         print("Control loop initialized")
+
+    def _resolve_vlm_candidate_objects(self, args):
+        """Resolve optional object-label hints for the VLM.
+
+        This is intentionally generic and only enabled by CLI flags, so real
+        robot runs keep their previous open-vocabulary behavior by default.
+        """
+        if getattr(args, "disable_vlm_object_hints", False):
+            return []
+
+        candidates = []
+        preset = getattr(args, "vlm_object_preset", "none")
+        if preset == "auto":
+            preset = "rmbench" if getattr(args, "robot_name", "") == "RMBENCH" else "none"
+        if preset and preset != "none":
+            candidates.extend(VLM.candidates_from_preset(preset))
+
+        csv_candidates = getattr(args, "vlm_candidate_objects", "")
+        if csv_candidates:
+            candidates.extend(VLM.candidates_from_csv(csv_candidates))
+
+        candidate_file = getattr(args, "vlm_candidate_objects_file", "")
+        if candidate_file:
+            candidates.extend(VLM.candidates_from_file(candidate_file))
+
+        # Deduplicate while preserving order.
+        resolved = []
+        seen = set()
+        for item in candidates:
+            name = str(item).strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            resolved.append(name)
+        return resolved
 
     def perception_run(self, image, depth_image_m=None):
         environment_description_list, vlm_raw_output, frame_with_masks_and_centers = (

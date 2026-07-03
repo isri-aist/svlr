@@ -661,6 +661,37 @@ def parser_args():
         default="Ollama",
         help="VLM provider: Only Ollama for now",
     )
+    parser.add_argument(
+        "--vlm_object_preset",
+        type=str,
+        default="none",
+        choices=["none", "auto", "rmbench"],
+        help=(
+            "Optional candidate-object list injected into the VLM prompt. "
+            "Use 'rmbench' for RMBench labels, 'auto' to enable it only when "
+            "--robot_name RMBENCH, or 'none' for open-vocabulary detection."
+        ),
+    )
+    parser.add_argument(
+        "--vlm_candidate_objects",
+        type=str,
+        default="",
+        help="Optional comma-separated object labels to append to the VLM prompt.",
+    )
+    parser.add_argument(
+        "--vlm_candidate_objects_file",
+        type=str,
+        default="",
+        help=(
+            "Optional .txt or .json file containing candidate object labels for "
+            "the VLM prompt. Text files use one label per line."
+        ),
+    )
+    parser.add_argument(
+        "--disable_vlm_object_hints",
+        action="store_true",
+        help="Disable all VLM object-label hints even if a preset/file/list is provided.",
+    )
 
     # Simulation
     parser.add_argument(

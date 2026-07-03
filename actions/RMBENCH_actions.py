@@ -4,6 +4,14 @@ from actions.robot_actions import RobotActions
 
 
 class RMBENCHActions(RobotActions):
+    """RMBench-only action profile.
+
+    This file is intentionally separate from PANDA_actions.py so the real robot
+    profile keeps its calibration and motion behavior untouched. RMBench uses a
+    dense per-pixel world XYZ map from the bridge, so all target coordinates are
+    already expressed in the simulation/world action frame.
+    """
+
     def __init__(self):
         super().__init__()
 
@@ -26,11 +34,14 @@ class RMBENCHActions(RobotActions):
         self.place_approach_height_m = float(
             self.robot_info.get("place_approach_height_m", 0.08)
         )
+        self.place_release_height_m = float(
+            self.robot_info.get("place_release_height_m", 0.015)
+        )
         self.press_contact_offset_m = float(
-            self.robot_info.get("press_contact_offset_m", 0.025)
+            self.robot_info.get("press_contact_offset_m", 0.020)
         )
         self.press_depth_m = float(
-            self.robot_info.get("press_depth_m", 0.01)
+            self.robot_info.get("press_depth_m", 0.035)
         )
         self.return_to_init_after_press = bool(
             self.robot_info.get("return_to_init_after_press", False)
@@ -39,14 +50,16 @@ class RMBENCHActions(RobotActions):
             self.robot_info.get("return_to_init_after_pick_and_place", False)
         )
 
-        # Optional fine-tuning in RMBench world coordinates.  These offsets are
-        # intentionally zero by default.  They are useful only when the visual
-        # mask center is systematically a little off from the actual contact
-        # point, for example a button press target.
+        # Optional fine-tuning in RMBench world coordinates. These offsets are
+        # intentionally zero by default. They are useful only when the visual mask
+        # center is systematically a little off from the actual contact point.
         self.press_position_offset_m = self.robot_info.get(
             "press_position_offset_m", [0.0, 0.0, 0.0]
         )
         self.press_position_offset_m = [float(v) for v in self.press_position_offset_m]
+
+    def _clamp_z(self, z: float) -> float:
+        return min(max(float(z), self.z_min), self.z_max)
 
     def _xyz_from_entity(self, entity: Entity, offset=None):
         target_pos = [float(value) for value in entity.robot_frame_pos[:3]]
@@ -54,19 +67,18 @@ class RMBENCHActions(RobotActions):
             target_pos[0] += float(offset[0])
             target_pos[1] += float(offset[1])
             target_pos[2] += float(offset[2])
+        target_pos[2] = self._clamp_z(target_pos[2])
         return target_pos
 
     def _work_pose_action(self, target_pos):
-        # Work waypoints use a RMBench top-down right-arm quaternion.
-        # This is different from go_init: init quaternion is good for the
-        # wrist-camera rest view, but it leaves the gripper parallel to the
-        # table for pressing.  Here local tool X points down toward the table.
+        # Work waypoints use the RMBench/SAPIEN quaternion order expected by the
+        # bridge. Keep this convention in RMBENCH_action.json, not in PANDA config.
         return [
             {
                 "pos_end_effector": [
                     float(target_pos[0]),
                     float(target_pos[1]),
-                    float(target_pos[2]),
+                    self._clamp_z(target_pos[2]),
                     *self.work_quaternion,
                 ],
             }
@@ -74,8 +86,8 @@ class RMBENCHActions(RobotActions):
 
     # ----------------------------------------------------------------------------------------
     # Low-level motion actions.
-    # Motion actions do not send gripper commands. This avoids calling Franka grasp()
-    # again while the object is already held.
+    # Motion actions do not send gripper commands. This avoids re-sending a grasp
+    # command while the object is already held.
 
     def low_level_go_high(self, entity: Entity):
         target_pos = self._xyz_from_entity(entity)
@@ -89,46 +101,44 @@ class RMBENCHActions(RobotActions):
 
     def low_level_go_low(self, entity: Entity):
         target_pos = self._xyz_from_entity(entity)
-
-        if target_pos[2] < self.z_min:
-            target_pos[2] = self.z_min
-
+        target_pos[2] = self._clamp_z(target_pos[2])
         return self._work_pose_action(target_pos)
 
     def low_level_go_mid(self, entity: Entity):
         """Move halfway between z_max and the depth-derived target Z."""
         target_pos = self._xyz_from_entity(entity)
-        target_pos[2] = (target_pos[2] + self.z_max) / 2.0
+        target_pos[2] = self._clamp_z((target_pos[2] + self.z_max) / 2.0)
         return self._work_pose_action(target_pos)
 
     def low_level_go_place_approach(self, entity: Entity):
-        """Move to a configurable waypoint just above the place target.
+        """Move to a safe waypoint above the place target."""
+        target_pos = self._xyz_from_entity(entity)
+        target_pos[2] = self._clamp_z(target_pos[2] + self.place_approach_height_m)
+        return self._work_pose_action(target_pos)
 
-        This is lower and more local than go_high(), so the held object arrives
-        above the target XY before the gripper opens. The height is measured
-        relative to the target entity Z and clamped to the Panda safe range.
+    def low_level_go_place_low(self, entity: Entity):
+        """Move close to the place target before opening the gripper.
+
+        The previous RMBench profile opened the gripper at place_approach_height_m,
+        which drops the object from too high and makes pad/cube placement flaky.
+        This release waypoint is intentionally RMBench-only.
         """
         target_pos = self._xyz_from_entity(entity)
-        target_pos[2] = target_pos[2] + self.place_approach_height_m
-        target_pos[2] = min(max(target_pos[2], self.z_min), self.z_max)
+        target_pos[2] = self._clamp_z(target_pos[2] + self.place_release_height_m)
         return self._work_pose_action(target_pos)
 
     def low_level_go_press_contact(self, entity: Entity):
-        """Move close to the estimated button height before pressing.
-
-        The contact offset is relative to the detected button Z and is kept in
-        the robot JSON because it depends on the tool geometry and scene setup.
-        """
+        """Move close to the estimated button height before pressing."""
         target_pos = self._xyz_from_entity(entity, self.press_position_offset_m)
-        target_pos[2] = target_pos[2] + self.press_contact_offset_m
-        target_pos[2] = min(max(target_pos[2], self.z_min), self.z_max)
+        target_pos[2] = self._clamp_z(target_pos[2] + self.press_contact_offset_m)
         return self._work_pose_action(target_pos)
 
     def low_level_go_press_down(self, entity: Entity):
         """Press the button by moving down from the configured contact height."""
         target_pos = self._xyz_from_entity(entity, self.press_position_offset_m)
-        target_pos[2] = target_pos[2] + self.press_contact_offset_m - self.press_depth_m
-        target_pos[2] = min(max(target_pos[2], self.z_min), self.z_max)
+        target_pos[2] = self._clamp_z(
+            target_pos[2] + self.press_contact_offset_m - self.press_depth_m
+        )
         return self._work_pose_action(target_pos)
 
     def low_level_go_init(self):
@@ -161,13 +171,7 @@ class RMBENCHActions(RobotActions):
     # High-level actions.
 
     def press(self, button_entity: Entity):
-        """Press a button using a short vertical motion.
-
-        The LLM chooses the button entity. This method only executes a Panda
-        motion primitive: move safely above the button, close the gripper, move
-        to a configured contact height, press down by a small configured depth,
-        retract and reopen the gripper. Work waypoints use a top-down right-arm orientation. Only final go_init sends the measured init camera pose.
-        """
+        """Press a button using a simple vertical RMBench motion primitive."""
         sequence = [
             {
                 "function": "go_press_high",
@@ -274,8 +278,20 @@ class RMBENCHActions(RobotActions):
                 "tracking": False,
             },
             {
+                "function": "go_place_low",
+                "params": [place_entity],
+                "entity": place_entity,
+                "tracking": False,
+            },
+            {
                 "function": "open_gripper",
                 "params": [],
+                "entity": place_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_place_approach",
+                "params": [place_entity],
                 "entity": place_entity,
                 "tracking": False,
             },
@@ -352,8 +368,20 @@ class RMBENCHActions(RobotActions):
                 "tracking": False,
             },
             {
+                "function": "go_place_low",
+                "params": [entity],
+                "entity": entity,
+                "tracking": False,
+            },
+            {
                 "function": "open_gripper",
                 "params": [],
+                "entity": entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_place_approach",
+                "params": [entity],
                 "entity": entity,
                 "tracking": False,
             },

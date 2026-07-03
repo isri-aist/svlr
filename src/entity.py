@@ -2,12 +2,34 @@ from tools.robot_tool import RobotCamera
 
 
 class Entity:
-    def __init__(self, name: str, robot_camera: RobotCamera = None):
-        self.name = name
+    def __init__(
+        self,
+        name: str,
+        robot_camera: RobotCamera = None,
+        base_name: str | None = None,
+        source_name: str | None = None,
+        segmentation_prompt: str | None = None,
+        instance_index: int | None = None,
+        instance_count: int | None = None,
+        image_position_hint: str | None = None,
+    ):
+        # ``name`` is the executable object identifier used by the LLM/action layer.
+        # It must be unique when several identical instances are visible, e.g. cube_1.
+        self.name = str(name).strip()
+        # ``base_name`` is the visual/object class used for grouping duplicate instances.
+        self.base_name = str(base_name or name).strip()
+        # ``source_name`` is the original VLM text before deterministic instance naming.
+        self.source_name = str(source_name or name).strip()
+        # Prompt used for segmentation/tracking models. Usually the class/base name.
+        self.segmentation_prompt = str(segmentation_prompt or self.base_name).strip()
+        self.instance_index = instance_index
+        self.instance_count = instance_count
+        self.image_position_hint = image_position_hint
+
         self.pixel_pos = None  # (x, y) in image coordinates
         self.camera_frame_pos = None  # (x, y, z) in camera coordinates
         self.robot_frame_pos = None  # (x, y, z) in robot coordinates
-        self.found = False  # Whether the entity has been detected by the VLM
+        self.found = False  # Whether the entity has been detected by the VLM/segmentation
         self.tracked = False  # Whether the entity is currently being tracked
         self.need_to_be_tracked = False  # Whether the entity needs to be tracked, working only if the entity has been found at least once
         self.robot_camera = robot_camera
@@ -24,13 +46,37 @@ class Entity:
         self.distance_raw_median_m = None
         self.distance_mask_pixel_count = 0
 
+    @property
+    def identity_key(self) -> str:
+        """Stable unique key for trackers/memory/action matching."""
+        return self.name
+
+    @property
+    def prompt_description(self) -> str:
+        details = []
+        if self.base_name and self.base_name != self.name:
+            details.append(f"type: {self.base_name}")
+        if self.image_position_hint:
+            details.append(f"image_position: {self.image_position_hint}")
+        if self.source_name and self.source_name not in {self.name, self.base_name}:
+            details.append(f"vlm: {self.source_name}")
+        if not details:
+            return self.name
+        return f"{self.name} ({'; '.join(details)})"
+
     def __str__(self):
+        details = []
+        if self.base_name and self.base_name != self.name:
+            details.append(f"base={self.base_name}")
+        if self.image_position_hint:
+            details.append(f"pos={self.image_position_hint}")
+        details_text = ", " + ", ".join(details) if details else ""
         if self.distance_valid and self.distance_m is not None:
             return (
-                f"Entity(name={self.name}, found={self.found}, "
+                f"Entity(name={self.name}{details_text}, found={self.found}, "
                 f"distance_m={self.distance_m:.3f})"
             )
-        return f"Entity(name={self.name}, found={self.found})"
+        return f"Entity(name={self.name}{details_text}, found={self.found})"
 
     def __repr__(self):
         return self.__str__()

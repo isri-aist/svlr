@@ -47,11 +47,13 @@ class Perception:
         vlm_name: str,
         vlm_provider: str,
         debug_rgbd: bool = False,
+        vlm_candidate_objects=None,
     ):
         self.robot_camera = robot_camera
         self.debug_rgbd = bool(debug_rgbd)
         self.vlm_name = vlm_name
         self.vlm_provider = vlm_provider
+        self.vlm_candidate_objects = list(vlm_candidate_objects or [])
         if vlm_provider != "Ollama":
             raise NotImplementedError(
                 f"VLM provider {vlm_provider} not implemented yet, only Ollama is supported."
@@ -494,100 +496,181 @@ class Perception:
 
         return centroid, bbox
 
+    @staticmethod
+    def _instance_group_key(name):
+        """Exact-label grouping key for duplicate VLM outputs.
+
+        This intentionally does NOT canonicalize labels like "left red cube"
+        into "cube". It only groups truly identical VLM strings, which keeps
+        the perception behavior close to the original SVLR pipeline while still
+        allowing outputs such as ["cube", "cube"] to produce cube_1/cube_2.
+        """
+        return " ".join(str(name or "").strip().lower().split())
+
+    @staticmethod
+    def _safe_instance_prefix(name):
+        text = str(name or "object").strip().replace(" ", "_")
+        text = "".join(ch for ch in text if ch.isalnum() or ch in "_-")
+        return text or "object"
+
+    @staticmethod
+    def _to_numpy_array(values):
+        if values is None:
+            return None
+        if isinstance(values, torch.Tensor):
+            values = values.detach().cpu().numpy()
+        return np.asarray(values)
+
+    def _mask_to_uint8(self, mask):
+        mask_np = self._to_numpy_array(mask)
+        if mask_np is None:
+            return None
+        mask_np = np.squeeze(mask_np)
+        if mask_np.ndim != 2:
+            return None
+        if mask_np.dtype != np.uint8:
+            if mask_np.max() <= 1.0:
+                mask_np = (mask_np > 0.5).astype(np.uint8) * 255
+            else:
+                mask_np = (mask_np > 127).astype(np.uint8) * 255
+        else:
+            mask_np = (mask_np > 127).astype(np.uint8) * 255
+        return mask_np
+
+    @staticmethod
+    def _mask_iou(mask_a, mask_b):
+        if mask_a is None or mask_b is None:
+            return 0.0
+        a = np.asarray(mask_a) > 127
+        b = np.asarray(mask_b) > 127
+        if a.shape != b.shape:
+            return 0.0
+        inter = np.logical_and(a, b).sum()
+        union = np.logical_or(a, b).sum()
+        if union == 0:
+            return 0.0
+        return float(inter) / float(union)
+
+    def _select_best_masks(self, masks, scores, desired_count):
+        """Return up to desired_count high-score, non-duplicate masks.
+
+        For normal single labels this is equivalent to the original SVLR behavior:
+        keep only the best mask. For duplicate VLM labels, keep top-K masks so
+        multiple identical/similar objects can be represented.
+        """
+        if masks is None or len(masks) == 0:
+            return []
+        scores_np = self._to_numpy_array(scores)
+        if scores_np is None or np.size(scores_np) == 0:
+            return []
+        scores_np = np.asarray(scores_np, dtype=np.float32).reshape(-1)
+        n = min(len(masks), len(scores_np))
+        selected = []
+        for idx in np.argsort(scores_np[:n])[::-1]:
+            mask = self._mask_to_uint8(masks[int(idx)])
+            if mask is None:
+                continue
+            # Avoid returning the same mask twice if the backend duplicates boxes.
+            if any(self._mask_iou(mask, existing_mask) >= 0.75 for existing_mask, _ in selected):
+                continue
+            selected.append((mask, float(scores_np[int(idx)])))
+            if len(selected) >= max(1, int(desired_count)):
+                break
+        return selected
+
     def segmentation(self):
         print(f"Run Image Segmentation model {self.seg_model_name}")
-        # Initialize model
         model = LangSAM()
 
-        # Convert PIL to RGB and keep original NumPy for processing
         image_pil = self.image.convert("RGB").copy()
         image_np = np.array(image_pil)
+        orig_w, orig_h = self.image.size
 
-        imgs_seg = []
-        raw_masks = []
-        centers = []
-        bboxes = []  # store bounding boxes from segmentation
-        segmented_entities = []
-
-        # Loop over each entity individually
-        for entity in self.environment_description_list:
-            with torch.cuda.amp.autocast(dtype=torch.float16):
-                result = model.predict([image_pil], [entity.name])[0]
-
-            # Take only the highest‑confidence mask
-            masks = result["masks"]
-            scores = result["scores"]
-            if (
-                scores is None
-                or np.size(scores) == 0
-                or masks is None
-                or len(masks) == 0
-            ):
-                print(f"No segmentation found for '{entity.name}', skipping.")
-                self.environment_description_list.remove(entity)
+        # Original SVLR behavior: use the VLM text itself as segmentation prompt.
+        # Minimal extension: if the VLM lists the exact same object label multiple
+        # times, keep top-K masks and rename them label_1, label_2, ... .
+        groups = {}
+        for entity in list(self.environment_description_list):
+            key = self._instance_group_key(entity.name)
+            if not key:
                 continue
+            groups.setdefault(key, []).append(entity)
 
-            best_idx = int(np.argmax(scores))
-            best_mask = masks[best_idx].astype(np.uint8) * 255
-
-            # Compute centroid & bbox
-            center, bbox = self.centroid_segmentation(best_mask)
-            if center is None or bbox is None:
-                self.environment_description_list.remove(entity)
-                continue
-
-            # Store 2D center
-            centers.append([center[0], center[1]])
-            bboxes.append(bbox)  # save bbox for tracker initialization
-            raw_masks.append(best_mask.copy())
-            segmented_entities.append(entity)
-
-            # Draw box+center on mask for visualization
-            vis = best_mask.copy()
-            x0, y0, x1, y1 = map(int, bbox)
-            cv.rectangle(vis, (x0, y0), (x1, y1), (255, 255, 255), 3)
-            cv.circle(vis, (int(center[0]), int(center[1])), 5, (255, 255, 255), -1)
-            imgs_seg.append(vis)
-
-        if not centers:
-            print("No objects found in segmentation.")
+        if not groups:
+            print("No VLM objects to segment.")
+            self.environment_description_list = []
             return
 
-        # Rescale centers and bboxes back to original image dimensions
-        orig_w, orig_h = self.image.size
-        mask_h, mask_w = raw_masks[0].shape[:2] if raw_masks else (1, 1)
-        final_img = image_np.copy()
-        for i, c in enumerate(centers):
-            c[0] = c[0] * orig_w / mask_w
-            c[1] = c[1] * orig_h / mask_h
-            # Scale bounding boxes
-            x0, y0, x1, y1 = bboxes[i]
-            bboxes[i] = [
-                x0 * orig_w / mask_w,
-                y0 * orig_h / mask_h,
-                x1 * orig_w / mask_w,
-                y1 * orig_h / mask_h,
-            ]
-            cv.circle(final_img, (int(c[0]), int(c[1])), 20, (255, 0, 0), -1)
+        segmented_entities = []
 
-        # Update entity positions, masks and bboxes
-        for entity, center, bbox, raw_mask in zip(
-            segmented_entities, centers, bboxes, raw_masks
-        ):
-            mask = self._resize_mask_to_shape(raw_mask, image_np.shape)
-            estimate = self.distance_estimator.estimate(
-                self.depth_image_m, bbox=bbox, mask=mask
-            )
-            pixel_pos = self._pixel_from_estimate_or_centroid(estimate, center)
-            entity.update_position(
-                pixel_pos,
-                bbox=bbox,
-                mask=mask,
-                distance_estimate=estimate,
-            )
-            self._log_rgbd_position_estimate(entity, estimate, bbox)
+        for grouped_entities in groups.values():
+            prompt = grouped_entities[0].name
+            desired_count = len(grouped_entities)
+            duplicate_group = desired_count > 1
 
-        # Build composite frame with masks and centers
+            with torch.cuda.amp.autocast(dtype=torch.float16):
+                result = model.predict([image_pil], [prompt])[0]
+
+            masks = result.get("masks") if isinstance(result, dict) else None
+            scores = result.get("scores") if isinstance(result, dict) else None
+            selected_masks = self._select_best_masks(masks, scores, desired_count)
+
+            if not selected_masks:
+                print(f"No segmentation found for '{prompt}', skipping.")
+                continue
+
+            if duplicate_group:
+                print(
+                    f"[base+duplicates segmentation] prompt='{prompt}' "
+                    f"duplicate_count={desired_count} -> kept {len(selected_masks)} mask(s)"
+                )
+            else:
+                print(f"[base segmentation] prompt='{prompt}' -> kept best mask")
+
+            for instance_idx, (raw_mask, score) in enumerate(selected_masks, start=1):
+                center, bbox = self.centroid_segmentation(raw_mask)
+                if center is None or bbox is None:
+                    continue
+
+                mask_h, mask_w = raw_mask.shape[:2]
+                center = [
+                    center[0] * orig_w / mask_w,
+                    center[1] * orig_h / mask_h,
+                ]
+                x0, y0, x1, y1 = bbox
+                bbox = [
+                    x0 * orig_w / mask_w,
+                    y0 * orig_h / mask_h,
+                    x1 * orig_w / mask_w,
+                    y1 * orig_h / mask_h,
+                ]
+
+                if duplicate_group:
+                    entity_name = f"{self._safe_instance_prefix(prompt)}_{instance_idx}"
+                    entity = Entity(entity_name, self.robot_camera)
+                else:
+                    entity = grouped_entities[0]
+
+                mask = self._resize_mask_to_shape(raw_mask, image_np.shape)
+                estimate = self.distance_estimator.estimate(
+                    self.depth_image_m, bbox=bbox, mask=mask
+                )
+                pixel_pos = self._pixel_from_estimate_or_centroid(estimate, center)
+                entity.update_position(
+                    pixel_pos,
+                    bbox=bbox,
+                    mask=mask,
+                    distance_estimate=estimate,
+                )
+                self._log_rgbd_position_estimate(entity, estimate, bbox)
+                segmented_entities.append(entity)
+
+        if not segmented_entities:
+            print("No objects found in segmentation.")
+            self.environment_description_list = []
+            return
+
+        self.environment_description_list = segmented_entities
         self.build_frame_with_masks_and_centers(image_np)
 
     def segment_one_entity(self, entity_name: str):
@@ -695,7 +778,11 @@ class Perception:
 
         # VLM
         print("Starting VLM")
-        vlm = VLM(self.vlm_name, ollama_image)
+        vlm = VLM(
+            self.vlm_name,
+            ollama_image,
+            candidate_objects=self.vlm_candidate_objects,
+        )
         entities_name_found = vlm.run_and_parse()
         self.environment_description_list = [
             Entity(name, self.robot_camera) for name in entities_name_found

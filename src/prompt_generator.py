@@ -26,8 +26,8 @@ class PromptGenerator:
         self.user_command = f"User Command:\n{user_input}"
         self.world_memory.update_from_observation(environment_description_list)
 
-        environment_description = ", ".join(
-            [entity.name for entity in environment_description_list]
+        environment_description = self._environment_description_to_prompt(
+            environment_description_list
         )
         self.environment_prompt = f"Environment Description:\n{environment_description}"
         self.memory_prompt = self.world_memory.to_prompt(environment_description_list)
@@ -36,6 +36,8 @@ class PromptGenerator:
             "Memory usage rules:\n"
             "- Use World memory JSON only as context for reasoning over previously seen objects and past successful actions.\n"
             "- Robot action parameters must still use executable object names from the current scene.\n"
+            "- If objects have instance names such as cube_1 or cube_2, use those exact names in the action parameters.\n"
+            "- Do not output generic names such as cube when cube_1/cube_2 are listed.\n"
             "- Do not output symbolic destinations such as initial position, previous position, current position, final position, or center yet.\n"
             "- Do not output hidden/invisible objects as objects to pick or press.\n"
             "- Output the same robot action JSON format as before."
@@ -52,6 +54,19 @@ class PromptGenerator:
             ]
         )
         return prompt
+
+    @staticmethod
+    def _environment_description_to_prompt(environment_description_list: List[Entity]) -> str:
+        if not environment_description_list:
+            return "None"
+
+        lines = []
+        for entity in environment_description_list:
+            if hasattr(entity, "prompt_description"):
+                lines.append(f"- {entity.prompt_description}")
+            else:
+                lines.append(f"- {entity.name}")
+        return "\n" + "\n".join(lines)
 
     def robot_action_to_readable_format(self):
         actions = self.robot_info["actions"]
