@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+requests
+pillow
+numpy==1.25.0
+torch
+torchvision
+transformers==4.57.1
+accelerate
+safetensors

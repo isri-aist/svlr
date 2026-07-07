@@ -99,6 +99,79 @@ class RobotCamera:
             return None
         return arr > 0
 
+    @staticmethod
+    def _valid_world_points(points):
+        if points is None or points.size == 0:
+            return None
+        pts = np.asarray(points, dtype=np.float32).reshape(-1, 3)
+        valid = np.isfinite(pts).all(axis=1)
+        pts = pts[valid]
+        if pts.size == 0:
+            return None
+        return pts
+
+    def _world_xyz_candidates(self, world, pixel_pose, mask=None, bbox=None):
+        h, w = world.shape[:2]
+        u = int(round(float(pixel_pose[0])))
+        v = int(round(float(pixel_pose[1])))
+
+        candidates = []
+
+        # Prefer the selected robust pixel neighborhood for the action point.
+        r = 4
+        x0, x1 = max(0, u - r), min(w, u + r + 1)
+        y0, y1 = max(0, v - r), min(h, v + r + 1)
+        if x1 > x0 and y1 > y0:
+            candidates.append(("pixel_window", world[y0:y1, x0:x1, :].reshape(-1, 3)))
+
+        mask_bool = self._mask_to_bool(mask, (h, w))
+        if mask_bool is not None and np.any(mask_bool):
+            ys, xs = np.where(mask_bool)
+            candidates.append(("mask", world[ys, xs, :]))
+
+        if bbox is not None:
+            try:
+                bx0, by0, bx1, by1 = [int(round(float(x))) for x in bbox]
+                bx0, bx1 = max(0, min(bx0, w - 1)), max(0, min(bx1, w))
+                by0, by1 = max(0, min(by0, h - 1)), max(0, min(by1, h))
+                if bx1 > bx0 and by1 > by0:
+                    candidates.append(("bbox", world[by0:by1, bx0:bx1, :].reshape(-1, 3)))
+            except Exception:
+                pass
+
+        return candidates
+
+    def sim_world_robot_stats(self, pixel_pose, mask=None, bbox=None):
+        world = self._current_world_xyz_image()
+        if world is None:
+            return None
+        world = np.asarray(world, dtype=np.float32)
+        if world.ndim != 3 or world.shape[-1] != 3:
+            return None
+
+        candidates = self._world_xyz_candidates(world, pixel_pose, mask=mask, bbox=bbox)
+        # Full-mask geometry gives the best object height estimate. Fall back to
+        # bbox/local only when the mask is unavailable or empty.
+        candidates = sorted(candidates, key=lambda item: {"mask": 0, "bbox": 1}.get(item[0], 2))
+        for source, raw_points in candidates:
+            pts = self._valid_world_points(raw_points)
+            if pts is None:
+                continue
+            q05 = np.nanpercentile(pts, 5, axis=0)
+            q50 = np.nanpercentile(pts, 50, axis=0)
+            q95 = np.nanpercentile(pts, 95, axis=0)
+            if not (np.isfinite(q05).all() and np.isfinite(q50).all() and np.isfinite(q95).all()):
+                continue
+            return {
+                "source": source,
+                "count": int(pts.shape[0]),
+                "q05_m": q05.astype(float).tolist(),
+                "median_m": q50.astype(float).tolist(),
+                "q95_m": q95.astype(float).tolist(),
+                "z_extent_m": float(max(0.0, q95[2] - q05[2])),
+            }
+        return None
+
     def pixel_to_sim_world_robot_pose(self, pixel_pose, mask=None, bbox=None):
         """Use RMBench/SAPIEN dense per-pixel world XYZ when available.
 
@@ -118,41 +191,11 @@ class RobotCamera:
         if world.ndim != 3 or world.shape[-1] != 3:
             return None
 
-        h, w = world.shape[:2]
-        u = int(round(float(pixel_pose[0])))
-        v = int(round(float(pixel_pose[1])))
-
-        candidates = []
-        mask_bool = self._mask_to_bool(mask, (h, w))
-        if mask_bool is not None and np.any(mask_bool):
-            ys, xs = np.where(mask_bool)
-            pts = world[ys, xs, :]
-            candidates.append(pts)
-
-        if bbox is not None:
-            try:
-                x0, y0, x1, y1 = [int(round(float(x))) for x in bbox]
-                x0, x1 = max(0, min(x0, w - 1)), max(0, min(x1, w))
-                y0, y1 = max(0, min(y0, h - 1)), max(0, min(y1, h))
-                if x1 > x0 and y1 > y0:
-                    candidates.append(world[y0:y1, x0:x1, :].reshape(-1, 3))
-            except Exception:
-                pass
-
-        # Local fallback around the selected pixel.
-        r = 4
-        x0, x1 = max(0, u - r), min(w, u + r + 1)
-        y0, y1 = max(0, v - r), min(h, v + r + 1)
-        if x1 > x0 and y1 > y0:
-            candidates.append(world[y0:y1, x0:x1, :].reshape(-1, 3))
-
-        for pts in candidates:
-            if pts is None or pts.size == 0:
-                continue
-            pts = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
-            valid = np.isfinite(pts).all(axis=1)
-            pts = pts[valid]
-            if pts.size == 0:
+        for _source, raw_points in self._world_xyz_candidates(
+            world, pixel_pose, mask=mask, bbox=bbox
+        ):
+            pts = self._valid_world_points(raw_points)
+            if pts is None:
                 continue
             # Robust against boundary pixels and partial masks.
             xyz = np.nanmedian(pts, axis=0).astype(float)

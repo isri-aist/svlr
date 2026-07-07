@@ -45,6 +45,12 @@ class Entity:
         self.distance_raw_valid_count = 0
         self.distance_raw_median_m = None
         self.distance_mask_pixel_count = 0
+        self.detection_score = None
+        self.detection_label = None
+        self.perception_backend = None
+        self.debug_metadata = {}
+        self.world_xyz_stats = None
+        self.scene_relations = []
 
     @property
     def identity_key(self) -> str:
@@ -60,6 +66,14 @@ class Entity:
             details.append(f"image_position: {self.image_position_hint}")
         if self.source_name and self.source_name not in {self.name, self.base_name}:
             details.append(f"vlm: {self.source_name}")
+        if self.scene_relations:
+            relation_text = ", ".join(
+                f"{rel.get('type')} {rel.get('target')}"
+                for rel in self.scene_relations[:3]
+                if rel.get("type") and rel.get("target")
+            )
+            if relation_text:
+                details.append(f"relations: {relation_text}")
         if not details:
             return self.name
         return f"{self.name} ({'; '.join(details)})"
@@ -138,6 +152,13 @@ class Entity:
                 if sim_pose is not None:
                     self.camera_frame_pos = sim_pose[:3]
                     self.robot_frame_pos = sim_pose
+                    if hasattr(self.robot_camera, "sim_world_robot_stats"):
+                        stats = self.robot_camera.sim_world_robot_stats(
+                            list(pixel_pos), mask=mask, bbox=bbox
+                        )
+                        if stats is not None:
+                            self.world_xyz_stats = stats
+                            self.debug_metadata["world_xyz_stats"] = stats
                 else:
                     projection_depth_m = self.distance_m if self.distance_valid else None
                     self.camera_frame_pos = self.robot_camera.pixel_to_camera_coordinates(
@@ -163,4 +184,5 @@ class Entity:
         self.tracked = False
         self.tracker = None
         self.mask = None
+        self.world_xyz_stats = None
         self.reset_distance_estimate()

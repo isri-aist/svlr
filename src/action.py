@@ -3,7 +3,16 @@ from actions.call_actions import call_robot_class
 from src.entity import Entity
 from src.perception import Perception
 
-from sentence_transformers import SentenceTransformer, util
+try:
+    from sentence_transformers import SentenceTransformer, util
+except Exception as exc:
+    SentenceTransformer = None
+    util = None
+    _SENTENCE_TRANSFORMERS_IMPORT_ERROR = exc
+else:
+    _SENTENCE_TRANSFORMERS_IMPORT_ERROR = None
+
+from difflib import SequenceMatcher
 import json
 import re
 import os
@@ -24,21 +33,39 @@ class ActionManager:
         self.robot_actions = self.robot_info["actions"]
         self.robot_actions_name = [action["name"] for action in self.robot_actions]
         self.robot_action_class = call_robot_class(self.robot_info["robot_name"])
+        if hasattr(self.robot_action_class, "set_runtime_context"):
+            self.robot_action_class.set_runtime_context(perception=perception)
         self.perception = perception
         self.world_memory = world_memory or WorldMemory()
         self.pending_memory_updates = []
 
-        # Initialize the similarity model
-        model_path = os.path.join(
-            os.path.dirname(os.path.dirname(__file__)),
-            "similarity_model",
-            "all-MiniLM-L6-v2",
-        )
-        self.similarity_model = SentenceTransformer(model_path)
-        # Embed the robot actions
-        self.robot_actions_embedding = self.similarity_model.encode(
-            self.robot_actions_name, convert_to_tensor=True
-        ).cpu()
+        # Initialize the similarity model when sentence-transformers is compatible.
+        # Grounded-SAM-2/GroundingDINO currently requires an older transformers version,
+        # so sentence-transformers may fail to import. In that case we fall back to
+        # deterministic text matching, which is enough for RMBench action names.
+        self.similarity_model = None
+        self.robot_actions_embedding = None
+
+        if SentenceTransformer is not None:
+            try:
+                model_path = os.path.join(
+                    os.path.dirname(os.path.dirname(__file__)),
+                    "similarity_model",
+                    "all-MiniLM-L6-v2",
+                )
+                self.similarity_model = SentenceTransformer(model_path)
+                self.robot_actions_embedding = self.similarity_model.encode(
+                    self.robot_actions_name, convert_to_tensor=True
+                ).cpu()
+            except Exception as exc:
+                print(f"Warning: sentence-transformers disabled, using text matching fallback: {exc}")
+                self.similarity_model = None
+                self.robot_actions_embedding = None
+        else:
+            print(
+                "Warning: sentence-transformers unavailable, using text matching fallback: "
+                f"{_SENTENCE_TRANSFORMERS_IMPORT_ERROR}"
+            )
 
     def run(
         self,
@@ -276,21 +303,53 @@ class ActionManager:
         return environment_description_list[matched_index]
 
     def most_similar(self, target: str, compare_list: list, embedded_compare_list=None):
+        if not compare_list:
+            return None
 
-        embedded_target = self.similarity_model.encode(
-            target, convert_to_tensor=True
-        ).cpu()
+        if self.similarity_model is not None and util is not None:
+            try:
+                embedded_target = self.similarity_model.encode(
+                    target, convert_to_tensor=True
+                ).cpu()
 
-        if embedded_compare_list == None:
-            embedded_compare_list = self.similarity_model.encode(
-                compare_list, convert_to_tensor=True
-            ).cpu()
+                if embedded_compare_list is None:
+                    embedded_compare_list = self.similarity_model.encode(
+                        compare_list, convert_to_tensor=True
+                    ).cpu()
 
-        # Find the most similar element of target in the compare_list
-        similarities = util.cos_sim(embedded_target, embedded_compare_list)[0]
-        most_similar_index = similarities.argmax().item()
+                similarities = util.cos_sim(embedded_target, embedded_compare_list)[0]
+                most_similar_index = similarities.argmax().item()
+                return compare_list[most_similar_index]
+            except Exception as exc:
+                print(f"Warning: similarity model failed, using text fallback: {exc}")
 
-        return compare_list[most_similar_index]
+        def norm(value: str) -> str:
+            value = str(value or "").lower().strip()
+            value = re.sub(r"[_\-]+", " ", value)
+            value = re.sub(r"[^a-z0-9 ]+", " ", value)
+            value = re.sub(r"\s+", " ", value).strip()
+            return value
+
+        target_norm = norm(target)
+        if not target_norm:
+            return compare_list[0]
+
+        # Prefer exact normalized match.
+        for item in compare_list:
+            if norm(item) == target_norm:
+                return item
+
+        target_tokens = set(target_norm.split())
+
+        def score(item: str) -> float:
+            item_norm = norm(item)
+            item_tokens = set(item_norm.split())
+            token_overlap = len(target_tokens & item_tokens) / max(1, len(target_tokens | item_tokens))
+            seq = SequenceMatcher(None, target_norm, item_norm).ratio()
+            substring_bonus = 0.25 if target_norm in item_norm or item_norm in target_norm else 0.0
+            return seq + token_overlap + substring_bonus
+
+        return max(compare_list, key=score)
 
 
 def parse_action_text(action_text: str):

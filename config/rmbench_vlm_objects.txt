@@ -1,0 +1,18 @@
+plasticbox
+breadbasket
+cover
+numbercard
+red button
+check_button
+shelf
+toycar
+mouse
+stapler
+bell
+box
+lamp
+switch
+battery_slot_gauge
+battery
+cube
+vis_box

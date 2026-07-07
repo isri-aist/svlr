@@ -4,12 +4,12 @@
   "init_pose": {
     "pos_end_effector": [
       0.0,
-      -0.209626218,
-      0.985244835,
-      0.531253938,
-      -0.466658865,
-      0.46663937,
-      0.531268722
+      -0.2,
+      1.25,
+      0.5,
+      -0.5,
+      0.5,
+      0.5
     ],
     "gripper": 1.0
   },
@@ -17,7 +17,6 @@
     "open": 1.0,
     "close": 0.0
   },
-  "z_min": 0.82,
   "place_approach_height_m": 0.08,
   "press_contact_offset_m": 0.02,
   "press_depth_m": 0.04,
@@ -48,7 +47,7 @@
     {
       "name": "pick_and_place",
       "program": "RMBENCH_pick_place",
-      "description": "Picks up an object and places it on/near a destination. RMBench profile descends to place_release_height_m before opening the gripper.",
+      "description": "Picks up an object and places it on/near a destination. RMBench profile descends to an EE-safe release height before opening the gripper.",
       "parameters": [
         {
           "type": "array of two strings",
@@ -70,22 +69,16 @@
       ]
     }
   ],
-  "z_max": 0.985244835,
+  "high_z_m": 0.985244835,
   "return_to_init_after_press": true,
   "return_to_init_after_pick_and_place": true,
-  "orientation_policy": "RMBench-only profile. Work waypoints send full XYZ + top-down right-arm work_quaternion; go_init sends the measured init camera quaternion. Real PANDA profile is untouched.",
+  "orientation_policy": "RMBench-only profile. Work waypoints keep the init_pose quaternion so the wrist/gripper stays straight. Real PANDA profile is untouched.",
   "press_position_offset_m": [
     0.0,
     0.0,
     0.0
   ],
   "eye_to_hand_note": "Ignored when RMBench bridge provides per-pixel world_xyz_npy_b64. Kept only as a legacy fallback required by SVLR config loading.",
-  "work_quaternion": [
-    -0.353523,
-    0.61239,
-    -0.353524,
-    -0.61239
-  ],
-  "work_quaternion_source": "RMBench GRASP_DIRECTION_DIC[\"top_down_little_left\"] for right-arm top-down contact; local tool X points downward.",
-  "place_release_height_m": 0.015
+  "work_quaternion_mode": "init_pose",
+  "work_quaternion_source": "init_pose.pos_end_effector[3:7]"
 }

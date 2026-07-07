@@ -26,6 +26,8 @@ class CameraFrame:
     depth_frame: Any | None = None
     intrinsics: Any | None = None
     world_xyz_image_m: Any | None = None
+    vlm_color_bgr: Any | None = None
+    control_metadata: dict[str, Any] | None = None
     camera_name: str = ""
 
 
@@ -236,6 +238,16 @@ class RemoteRGBDFrameSource:
             )
         return arr
 
+    def _decode_jpeg_bgr(self, value, *, label: str):
+        if not value:
+            return None
+        jpg = base64.b64decode(str(value).encode("ascii"))
+        jpg_np = np.frombuffer(jpg, dtype=np.uint8)
+        image = cv2.imdecode(jpg_np, cv2.IMREAD_COLOR)
+        if image is None:
+            raise RuntimeError(f"Could not decode remote {label} JPEG")
+        return image
+
     def _decode_depth_npy(self, value) -> tuple[Any | None, Any | None]:
         if not value:
             return None, None
@@ -290,11 +302,11 @@ class RemoteRGBDFrameSource:
             if not jpg_b64:
                 raise RuntimeError("Remote RGB-D payload missing color JPEG")
 
-            jpg = base64.b64decode(str(jpg_b64).encode("ascii"))
-            jpg_np = np.frombuffer(jpg, dtype=np.uint8)
-            color_bgr = cv2.imdecode(jpg_np, cv2.IMREAD_COLOR)
-            if color_bgr is None:
-                raise RuntimeError("Could not decode remote RGB JPEG")
+            color_bgr = self._decode_jpeg_bgr(jpg_b64, label="RGB")
+            vlm_color_bgr = self._decode_jpeg_bgr(
+                data.get("vlm_color_bgr_jpeg_b64"),
+                label="VLM RGB",
+            )
 
             depth_image_m, depth_frame = self._decode_depth_npy(data.get("depth_npy_b64"))
             world_xyz_image_m = self._decode_world_xyz_npy(data.get("world_xyz_npy_b64"))
@@ -304,6 +316,8 @@ class RemoteRGBDFrameSource:
                 depth_frame=depth_frame,
                 intrinsics=self._make_intrinsics(data, color_bgr.shape),
                 world_xyz_image_m=world_xyz_image_m,
+                vlm_color_bgr=vlm_color_bgr,
+                control_metadata=data.get("control_metadata") or {},
                 camera_name=data.get("camera_name") or "remote_rgbd",
             )
             self._last_frame = frame

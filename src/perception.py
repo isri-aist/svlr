@@ -1,46 +1,76 @@
-from xml.parsers.expat import model
-from src.vlm import VLM
+from __future__ import annotations
+
+import base64
+from contextlib import nullcontext
+from io import BytesIO
+from pathlib import Path
+from typing import Iterable
+
+import cv2 as cv
+import numpy as np
+import torch
+from PIL import Image
+
 from src.entity import Entity
 from src.object_distance_estimator import ObjectDistanceEstimator
-
-from transformers import EdgeTamVideoModel, Sam2VideoProcessor
-import torch
-
+from src.perception_assignment import (
+    CandidateAssigner,
+    VisualReferenceParser,
+    candidate_overlaps_used,
+    dedupe_candidates,
+)
+from src.perception_backends import (
+    SegmentationBackendConfig,
+    create_segmentation_backend,
+)
+from src.perception_debug import PerceptionOverlayRenderer
+from src.perception_geometry import (
+    bbox_area,
+    centroid_and_bbox,
+    mask_iou,
+    mask_to_uint8,
+    resize_mask_to_shape,
+    safe_instance_prefix,
+    to_numpy_array,
+)
+from src.perception_types import AssignedDetection, DetectionCandidate, VisualReference
+from src.perception_optional.depth_scene import (
+    DepthMaskValidationConfig,
+    DepthMaskValidator,
+    SceneGraphBuilder,
+    SceneGraphConfig,
+)
+from src.vlm import VLM
 from tools.robot_tool import RobotCamera
-import matplotlib.pyplot as plt
-import numpy as np
-import cv2 as cv
-import base64
-from PIL import Image
-from lang_sam import LangSAM
-from io import BytesIO
-import skimage.measure as sim
-import skimage.transform as sit
-import textwrap
+
+try:
+    from transformers import EdgeTamVideoModel, Sam2VideoProcessor
+except Exception:
+    EdgeTamVideoModel = None
+    Sam2VideoProcessor = None
+
 
 TARGET_W = 640
 TARGET_H = 360
 
 
 def resize_frame_for_inference(frame):
-    """
-    Downscale frame to 640x360 for EdgeTAM/SAM2 inference,
-    keep aspect ratio safe, and return:
-    - small frame (for model)
-    - original frame
-    - scale ratios to convert masks back
-    """
     orig_h, orig_w = frame.shape[:2]
-
     small = cv.resize(frame, (TARGET_W, TARGET_H), interpolation=cv.INTER_AREA)
-
-    scale_x = orig_w / TARGET_W
-    scale_y = orig_h / TARGET_H
-
-    return small, frame, (scale_x, scale_y)
+    return small, frame, (orig_w / TARGET_W, orig_h / TARGET_H)
 
 
 class Perception:
+    """SVLR perception orchestrator.
+
+    The class owns the historical SVLR public API, but the model-specific and
+    assignment logic is delegated to focused modules:
+    - perception_backends: model loading and raw detections;
+    - perception_assignment: VLM reference parsing and unique candidate matching;
+    - object_distance_estimator / RobotCamera: RGB-D and world_xyz projection;
+    - perception_debug: overlay/debug rendering.
+    """
+
     def __init__(
         self,
         robot_camera: RobotCamera,
@@ -48,198 +78,311 @@ class Perception:
         vlm_provider: str,
         debug_rgbd: bool = False,
         vlm_candidate_objects=None,
+        vlm_candidate_guidance: str = "",
+        segmentation_backend: str = "auto",
+        grounded_sam2_repo_path: str | None = None,
+        grounded_sam2_sam2_checkpoint: str | None = None,
+        grounded_sam2_sam2_config: str = "configs/sam2.1/sam2.1_hiera_l.yaml",
+        grounded_sam2_grounding_dino_config: str | None = None,
+        grounded_sam2_grounding_dino_checkpoint: str | None = None,
+        grounded_sam2_box_threshold: float = 0.35,
+        grounded_sam2_text_threshold: float = 0.25,
+        qwen3_vl_bbox_provider: str = "ollama",
+        qwen3_vl_bbox_model: str = "qwen3-vl",
+        qwen3_vl_bbox_ollama_url: str = "http://127.0.0.1:11434",
+        qwen3_vl_bbox_timeout: float = 120.0,
+        qwen3_vl_bbox_temperature: float = 0.0,
+        qwen3_vl_bbox_coordinate_mode: str = "qwen_relative_1000",
+        sam3_provider: str = "http",
+        sam3_server_url: str = "http://127.0.0.1:7868",
+        sam3_repo_path: str | None = None,
+        sam3_score_threshold: float = 0.0,
+        sam3_max_detections: int = 20,
+        sam3_timeout: float = 120.0,
+        locateanything_provider: str = "http",
+        locateanything_server_url: str = "http://127.0.0.1:7869",
+        locateanything_model: str = "nvidia/LocateAnything-3B",
+        locateanything_generation_mode: str = "hybrid",
+        locateanything_temperature: float = 0.0,
+        locateanything_max_new_tokens: int = 256,
+        locateanything_timeout: float = 120.0,
+        locateanything_mask_backend: str = "sam2",
+        locateanything_max_boxes_per_reference: int = 3,
+        enable_depth_mask_validation: bool = False,
+        depth_mask_min_valid_ratio: float = 0.03,
+        depth_mask_min_valid_pixels: int = 12,
+        depth_mask_outlier_threshold_m: float = 0.035,
+        depth_mask_max_depth_span_m: float = 0.12,
+        depth_mask_min_clean_pixels: int = 20,
+        enable_scene_graph: bool = False,
+        scene_graph_near_distance_m: float = 0.12,
+        scene_graph_vertical_threshold_m: float = 0.04,
+        scene_graph_lateral_threshold_m: float = 0.03,
+        scene_graph_max_relations_per_entity: int = 6,
+        enable_edgetam_tracking: bool = False,
+        debug_input_image_dir: str | None = "/tmp/svlr_perception_inputs",
     ):
         self.robot_camera = robot_camera
         self.debug_rgbd = bool(debug_rgbd)
         self.vlm_name = vlm_name
         self.vlm_provider = vlm_provider
         self.vlm_candidate_objects = list(vlm_candidate_objects or [])
+        self.vlm_candidate_guidance = str(vlm_candidate_guidance or "")
         if vlm_provider != "Ollama":
             raise NotImplementedError(
                 f"VLM provider {vlm_provider} not implemented yet, only Ollama is supported."
             )
-        self.seg_model_name = "language-segment-anything"
 
-        self.environment_description_list = []  # entity class list
-        self.mask_opacity = 0.2
+        self.backend_config = SegmentationBackendConfig(
+            backend=segmentation_backend,
+            grounded_sam2_repo_path=grounded_sam2_repo_path,
+            grounded_sam2_sam2_checkpoint=grounded_sam2_sam2_checkpoint,
+            grounded_sam2_sam2_config=grounded_sam2_sam2_config,
+            grounded_sam2_grounding_dino_config=grounded_sam2_grounding_dino_config,
+            grounded_sam2_grounding_dino_checkpoint=grounded_sam2_grounding_dino_checkpoint,
+            grounded_sam2_box_threshold=float(grounded_sam2_box_threshold),
+            grounded_sam2_text_threshold=float(grounded_sam2_text_threshold),
+            qwen3_vl_bbox_provider=qwen3_vl_bbox_provider,
+            qwen3_vl_bbox_model=qwen3_vl_bbox_model,
+            qwen3_vl_bbox_ollama_url=qwen3_vl_bbox_ollama_url,
+            qwen3_vl_bbox_timeout=float(qwen3_vl_bbox_timeout),
+            qwen3_vl_bbox_temperature=float(qwen3_vl_bbox_temperature),
+            qwen3_vl_bbox_coordinate_mode=qwen3_vl_bbox_coordinate_mode,
+            sam3_provider=sam3_provider,
+            sam3_server_url=sam3_server_url,
+            sam3_repo_path=sam3_repo_path,
+            sam3_score_threshold=float(sam3_score_threshold),
+            sam3_max_detections=int(sam3_max_detections),
+            sam3_timeout=float(sam3_timeout),
+            locateanything_provider=locateanything_provider,
+            locateanything_server_url=locateanything_server_url,
+            locateanything_model=locateanything_model,
+            locateanything_generation_mode=locateanything_generation_mode,
+            locateanything_temperature=float(locateanything_temperature),
+            locateanything_max_new_tokens=int(locateanything_max_new_tokens),
+            locateanything_timeout=float(locateanything_timeout),
+            locateanything_mask_backend=locateanything_mask_backend,
+            locateanything_max_boxes_per_reference=int(locateanything_max_boxes_per_reference),
+        )
+        self.segmentation_backend = self.backend_config.normalized_backend()
+        self._segmentation_backend_adapter = None
+
+        self.environment_description_list = []
+        self.mask_opacity = 0.28
         self.distance_estimator = ObjectDistanceEstimator()
+        self.reference_parser = VisualReferenceParser(self.vlm_candidate_objects)
+        self.assigner = CandidateAssigner()
+        self.overlay_renderer = PerceptionOverlayRenderer(self.mask_opacity)
+        self.depth_mask_validator = DepthMaskValidator(
+            DepthMaskValidationConfig(
+                enabled=bool(enable_depth_mask_validation),
+                min_valid_ratio=float(depth_mask_min_valid_ratio),
+                min_valid_pixels=int(depth_mask_min_valid_pixels),
+                outlier_threshold_m=float(depth_mask_outlier_threshold_m),
+                max_depth_span_m=float(depth_mask_max_depth_span_m),
+                min_clean_pixels=int(depth_mask_min_clean_pixels),
+            )
+        )
+        self.scene_graph_builder = SceneGraphBuilder(
+            SceneGraphConfig(
+                enabled=bool(enable_scene_graph),
+                near_distance_m=float(scene_graph_near_distance_m),
+                vertical_threshold_m=float(scene_graph_vertical_threshold_m),
+                lateral_threshold_m=float(scene_graph_lateral_threshold_m),
+                max_relations_per_entity=int(scene_graph_max_relations_per_entity),
+            )
+        )
+        self.debug_records: list[dict] = []
+        self.debug_input_image_dir = str(debug_input_image_dir or "").strip()
+        self._debug_input_image_counter = 0
 
         self.image = None
         self.depth_image_m = None
         self.frame_with_masks_and_centers = None
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.edgetam_model = EdgeTamVideoModel.from_pretrained(
-            "yonigozlan/EdgeTAM-hf"
-        ).to(self.device, dtype=torch.float16)
-        self.edgetam_processor = Sam2VideoProcessor.from_pretrained(
-            "yonigozlan/EdgeTAM-hf"
-        )
-        self.inference_sessions = {}  # key: entity_name -> session
 
-        self.session_reset_interval = 100  # reset every N frames to avoid memory leak
-        self.local_frame_idx = {}  # key: entity_name -> local frame index
+        self.enable_edgetam_tracking = bool(enable_edgetam_tracking)
+        self.edgetam_model = None
+        self.edgetam_processor = None
+        if self.enable_edgetam_tracking:
+            if EdgeTamVideoModel is None or Sam2VideoProcessor is None:
+                raise RuntimeError(
+                    "EdgeTAM tracking requires transformers EdgeTamVideoModel and "
+                    "Sam2VideoProcessor. Disable --enable-edgetam-tracking for "
+                    "backend-only perception tests."
+                )
+            self.edgetam_model = EdgeTamVideoModel.from_pretrained(
+                "yonigozlan/EdgeTAM-hf"
+            ).to(self.device, dtype=torch.float16)
+            self.edgetam_processor = Sam2VideoProcessor.from_pretrained(
+                "yonigozlan/EdgeTAM-hf"
+            )
+        self.inference_sessions = {}
+        self.session_reset_interval = 100
+        self.local_frame_idx = {}
         self.edgetam_session = None
 
-    def initialize_trackers(self):
-        frame_np = np.array(self.image.convert("RGB")).copy()
+        # Kept for historical logs/UI.
+        self.seg_model_name = self._get_segmentation_backend().name
 
-        # Downscale for EdgeTAM
-        small_frame, original_frame, (sx, sy) = resize_frame_for_inference(frame_np)
+    def _save_input_debug_images(
+        self,
+        vlm_image_pil: Image.Image,
+        segmentation_image_pil: Image.Image,
+    ):
+        if not self.debug_input_image_dir:
+            return
+
+        try:
+            output_dir = Path(self.debug_input_image_dir).expanduser()
+            output_dir.mkdir(parents=True, exist_ok=True)
+
+            self._debug_input_image_counter += 1
+            prefix = f"{self._debug_input_image_counter:04d}"
+            backend_name = str(self.segmentation_backend or "segmentation").replace("/", "_")
+
+            outputs = {
+                "latest_vlm_input.png": vlm_image_pil,
+                "latest_grounded_sam2_input.png": segmentation_image_pil,
+                "latest_segmentation_input.png": segmentation_image_pil,
+                f"{prefix}_vlm_input.png": vlm_image_pil,
+                f"{prefix}_{backend_name}_input.png": segmentation_image_pil,
+            }
+            for filename, image in outputs.items():
+                image.convert("RGB").save(output_dir / filename)
+
+            print(
+                "[perception debug] saved VLM input and Grounded-SAM2 input to "
+                f"{output_dir}"
+            )
+        except Exception as exc:
+            print(f"[perception debug] failed to save input images: {exc}")
+
+    # ------------------------------------------------------------------
+    # Tracking compatibility
+    # ------------------------------------------------------------------
+    def initialize_trackers(self):
+        if not self.enable_edgetam_tracking:
+            return
+        frame_np = np.array(self.image.convert("RGB")).copy()
+        small_frame, _original_frame, (sx, sy) = resize_frame_for_inference(frame_np)
 
         for entity in self.environment_description_list:
-            if not entity.found:
+            if not entity.found or entity.bbox is None:
                 continue
-
             session = self.edgetam_processor.init_video_session(
                 inference_device=self.device, dtype=torch.float16
             )
-
-            # Scale bbox to small frame
             x0, y0, x1, y1 = map(int, entity.bbox)
-            x0 = int(x0 / sx)
-            y0 = int(y0 / sy)
-            x1 = int(x1 / sx)
-            y1 = int(y1 / sy)
-            input_boxes = [[[x0, y0, x1, y1]]]
-
+            input_boxes = [[[int(x0 / sx), int(y0 / sy), int(x1 / sx), int(y1 / sy)]]]
             rgb_small_pil = Image.fromarray(small_frame)
             inputs = self.edgetam_processor(
                 rgb_small_pil, device=self.device, return_tensors="pt"
             )
-            original_size = inputs.original_sizes[0]
-
             self.edgetam_processor.add_inputs_to_inference_session(
                 inference_session=session,
                 frame_idx=0,
                 obj_ids=1,
                 input_boxes=input_boxes,
-                original_size=original_size,
+                original_size=inputs.original_sizes[0],
             )
-
             self.inference_sessions[entity.name] = session
             self.local_frame_idx[entity.name] = 1
             entity.tracked = True
 
     def reset_all_session(self):
-        """Safely resets all EdgeTAM sessions to prevent memory leaks."""
+        if not self.enable_edgetam_tracking:
+            return
         for entity in self.environment_description_list:
-            # Delete old session
-            old_session = self.inference_sessions.get(entity.name, None)
+            old_session = self.inference_sessions.get(entity.name)
             if old_session:
                 del old_session
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                torch.cuda.ipc_collect()
+
+    def _reset_session(self, entity, current_frame_np):
+        print(f"[EdgeTAM] Resetting session for '{entity.name}' to prevent memory leak...")
+        old_session = self.inference_sessions.get(entity.name)
+        if old_session:
+            del old_session
+        if torch.cuda.is_available():
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
 
-    def _reset_session(self, entity, current_frame_np):
-        """Safely resets an EdgeTAM session for a single entity."""
-        print(
-            f"[EdgeTAM] Resetting session for '{entity.name}' to prevent memory leak..."
-        )
-
-        # Delete old session
-        old_session = self.inference_sessions.get(entity.name, None)
-        if old_session:
-            del old_session
-
-        torch.cuda.empty_cache()
-        torch.cuda.ipc_collect()
-
-        # Downscale frame
-        small_frame, original_frame, (sx, sy) = resize_frame_for_inference(
-            current_frame_np
-        )
-
-        # Recreate session
+        small_frame, _original_frame, (sx, sy) = resize_frame_for_inference(current_frame_np)
         session = self.edgetam_processor.init_video_session(
             inference_device=self.device,
             dtype=torch.float16,
         )
-
-        # Scale bbox to small frame
         x0, y0, x1, y1 = map(int, entity.bbox)
-        x0 = int(x0 / sx)
-        y0 = int(y0 / sy)
-        x1 = int(x1 / sx)
-        y1 = int(y1 / sy)
-        input_boxes = [[[x0, y0, x1, y1]]]
-
+        input_boxes = [[[int(x0 / sx), int(y0 / sy), int(x1 / sx), int(y1 / sy)]]]
         rgb_small_pil = Image.fromarray(small_frame)
         inputs = self.edgetam_processor(
             rgb_small_pil, device=self.device, return_tensors="pt"
         )
-        original_size = inputs.original_sizes[0]
-
         self.edgetam_processor.add_inputs_to_inference_session(
             inference_session=session,
             frame_idx=0,
             obj_ids=1,
             input_boxes=input_boxes,
-            original_size=original_size,
+            original_size=inputs.original_sizes[0],
         )
-
         self.inference_sessions[entity.name] = session
         self.local_frame_idx[entity.name] = 1
 
     def update_trackers(self, frame, depth_image_m=None):
+        if not self.enable_edgetam_tracking:
+            self.depth_image_m = depth_image_m
+            self.update_object_distances(depth_image_m)
+            self._update_scene_graph()
+            rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
+            self.build_frame_with_masks_and_centers(rgb)
+            self._refresh_debug_records()
+            return self.environment_description_list, self.frame_with_masks_and_centers
+
         if depth_image_m is not None:
             self.depth_image_m = depth_image_m
 
-        frame_np = np.array(
-            Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))
-        ).copy()
-
-        # Downscale for EdgeTAM
-        small_frame, original_frame, (sx, sy) = resize_frame_for_inference(frame_np)
+        frame_np = np.array(Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))).copy()
+        small_frame, original_frame, (_sx, _sy) = resize_frame_for_inference(frame_np)
 
         for entity in self.environment_description_list:
             if not entity.found or not entity.tracked:
                 continue
-
-            session = self.inference_sessions.get(entity.name, None)
+            session = self.inference_sessions.get(entity.name)
             if session is None:
                 continue
-
-            # Handle VRAM-safe session reset
             if self.local_frame_idx[entity.name] % self.session_reset_interval == 0:
                 self._reset_session(entity, frame_np)
                 session = self.inference_sessions[entity.name]
 
-            # Prepare input
             rgb_small_pil = Image.fromarray(small_frame)
             with torch.inference_mode():
                 inputs = self.edgetam_processor(
                     images=rgb_small_pil, device=self.device, return_tensors="pt"
                 )
-
                 pixel_values = inputs.pixel_values[0].half().contiguous()
-
-                with torch.cuda.amp.autocast(dtype=torch.float16):
+                with self._autocast():
                     outputs = self.edgetam_model(
                         inference_session=session, frame=pixel_values
                     )
-
                 mask_tensor = self.edgetam_processor.post_process_masks(
                     [outputs.pred_masks],
                     original_sizes=inputs.original_sizes,
                     binarize=True,
                 )[0]
 
-            # Mask to numpy
-            mask_np = mask_tensor.squeeze().cpu().numpy()
-            if mask_np.size == 0 or np.isnan(mask_np).any():
+            mask_np = mask_to_uint8(mask_tensor.squeeze().cpu().numpy())
+            if mask_np is None:
                 mask_np = np.zeros(small_frame.shape[:2], dtype=np.uint8)
-            else:
-                mask_np = (mask_np * 255).astype(np.uint8)
-
-            # Upscale mask back to original frame
             mask_np = cv.resize(
                 mask_np,
                 (original_frame.shape[1], original_frame.shape[0]),
                 interpolation=cv.INTER_NEAREST,
             )
 
-            # Compute centroid and bbox
-            centroid, bbox = self.centroid_segmentation(mask_np)
+            centroid, bbox = centroid_and_bbox(mask_np)
             if centroid is not None:
                 estimate = self.distance_estimator.estimate(
                     self.depth_image_m, bbox=bbox, mask=mask_np
@@ -254,17 +397,21 @@ class Perception:
             else:
                 entity.reset_tracking()
                 self.inference_sessions.pop(entity.name, None)
-
-            # increment local index
             self.local_frame_idx[entity.name] += 1
 
         self.update_object_distances(depth_image_m)
-
-        # Build visualization
+        self._update_scene_graph()
         self.build_frame_with_masks_and_centers(original_frame)
-        return self.environment_description_list, cv.cvtColor(
-            self.frame_with_masks_and_centers, cv.COLOR_RGB2BGR
-        )
+        self._refresh_debug_records()
+        return self.environment_description_list, self.frame_with_masks_and_centers
+
+    # ------------------------------------------------------------------
+    # RGB-D / projection / debug helpers
+    # ------------------------------------------------------------------
+    def _autocast(self):
+        if self.device.startswith("cuda") and torch.cuda.is_available():
+            return torch.cuda.amp.autocast(dtype=torch.float16)
+        return nullcontext()
 
     @staticmethod
     def _pixel_from_estimate_or_centroid(estimate, centroid):
@@ -274,7 +421,7 @@ class Perception:
             and getattr(estimate, "pixel_pos", None) is not None
         ):
             return tuple(int(value) for value in estimate.pixel_pos)
-        return (int(centroid[0]), int(centroid[1]))
+        return (int(round(float(centroid[0]))), int(round(float(centroid[1]))))
 
     @staticmethod
     def _format_xyz(values):
@@ -291,11 +438,9 @@ class Perception:
     def _log_rgbd_position_estimate(self, entity, estimate, bbox):
         if not self.debug_rgbd or estimate is None:
             return
-
         bbox_text = "None"
         if bbox is not None:
             bbox_text = "[" + ", ".join(f"{float(value):.1f}" for value in bbox) + "]"
-
         print(
             "[RGBD estimate] "
             f"object='{entity.name}' "
@@ -314,16 +459,8 @@ class Perception:
         )
 
     def update_object_distances(self, depth_image_m=None, entities=None):
-        """Update detected entities with robust camera-to-object distance.
-
-        Distance is computed from valid depth pixels in the entity mask when
-        available, then from the central part of the bounding box as fallback.
-        This enriches perception metadata and provides the depth used by the
-        pixel-to-camera projection path.
-        """
         if depth_image_m is not None:
             self.depth_image_m = depth_image_m
-
         entity_list = entities if entities is not None else self.environment_description_list
         for entity in entity_list:
             if not entity.found or (entity.bbox is None and entity.mask is None):
@@ -334,267 +471,386 @@ class Perception:
             )
             entity.update_distance_estimate(estimate)
 
-    @staticmethod
-    def _resize_mask_to_shape(mask, shape):
-        if mask is None:
-            return None
-        height, width = shape[:2]
-        mask_np = np.asarray(mask)
-        if mask_np.ndim == 3:
-            mask_np = np.squeeze(mask_np)
-        if mask_np.ndim != 2:
-            return None
-        if mask_np.shape[:2] != (height, width):
-            mask_np = cv.resize(
-                mask_np.astype(np.uint8),
-                (width, height),
-                interpolation=cv.INTER_NEAREST,
-            )
-        return mask_np
+    def _update_scene_graph(self):
+        self.scene_graph_builder.update_entities(self.environment_description_list)
 
-    def build_frame_with_masks_and_centers(self, original_frame):
-        """
-        Combine original frame + yellow semi-transparent masks + red centroids with labels.
-        """
-
-        masks = []
-        labels = []
-        bboxes = []
-        centers = []
-        robot_coords = []
-        distance_labels = []
-        for entity in self.environment_description_list:
-            if not entity.found or entity.mask is None or not entity.tracked:
-                continue
-            masks.append(entity.mask)
-            labels.append(entity.name)
-            centers.append(entity.pixel_pos)
-            bboxes.append(entity.bbox)
-            robot_coords.append(entity.robot_frame_pos)
-            if entity.distance_valid and entity.distance_m is not None:
-                distance_labels.append(f"d={entity.distance_m:.2f}m")
-            else:
-                distance_labels.append("")
-            # print(f"Entity '{entity.name}' at pixel {entity.pixel_pos} and robot frame {entity.robot_frame_pos}")
-
-        # Ensure frame is BGR uint8
-        frame = original_frame.copy()
-        if frame.dtype != np.uint8:
-            frame = (frame * 255).astype(np.uint8)
-        if frame.shape[2] == 3:
-            # If this was in RGB (from PIL), convert to BGR
-            frame = cv.cvtColor(frame, cv.COLOR_RGB2BGR)
-
-        # Create an overlay for mask blending
-        overlay = frame.copy()
-        mask_color = (0, 255, 255)  # yellow in BGR
-
-        for mask in masks:
-            if mask is None:
-                continue
-
-            # Ensure mask is binary uint8
-            if mask.max() <= 1.0:
-                mask = (mask * 255).astype(np.uint8)
-            mask_bin = (mask > 127).astype(np.uint8)
-
-            # Colorize the mask and overlay it
-            colored_mask = np.zeros_like(frame, dtype=np.uint8)
-            colored_mask[:, :] = mask_color
-            overlay = np.where(mask_bin[..., None].astype(bool), colored_mask, overlay)
-
-        # Blend the overlay and the original frame
-        blended = cv.addWeighted(
-            frame, 1 - self.mask_opacity, overlay, self.mask_opacity, 0
+    def build_frame_with_masks_and_centers(self, original_rgb):
+        self.frame_with_masks_and_centers = self.overlay_renderer.render(
+            original_rgb,
+            self.environment_description_list,
         )
 
-        # Draw bounding boxes, centroids and labels
-        for bbox, label, (x, y), robot_coord, distance_label in zip(
-            bboxes, labels, centers, robot_coords, distance_labels
-        ):
-            x0, y0, x1, y1 = map(int, bbox)
-            cv.rectangle(blended, (x0, y0), (x1, y1), (0, 255, 255), 2)  # yellow box
-            x, y = int(x), int(y)
-            cv.circle(blended, (x, y), 6, (0, 0, 255), -1)  # red dot
-            cv.putText(
-                blended,
-                label,
-                (x + 10, y - 10),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (0, 0, 255),
-                2,
-                cv.LINE_AA,
-            )
-            text_y = y + 10
-            if robot_coord is not None:
-                coord_text = f"({robot_coord[0]*1000:.0f}, {robot_coord[1]*1000:.0f}, {robot_coord[2]*1000:.0f})mm"
-                wrapped_text = textwrap.fill(coord_text, width=30)
-                cv.putText(
-                    blended,
-                    wrapped_text,
-                    (x + 10, text_y),
-                    cv.FONT_HERSHEY_SIMPLEX,
-                    0.4,
-                    (0, 0, 255),
-                    1,
-                    cv.LINE_AA,
-                )
-                text_y += 18
-            if distance_label:
-                cv.putText(
-                    blended,
-                    distance_label,
-                    (x + 10, text_y),
-                    cv.FONT_HERSHEY_SIMPLEX,
-                    0.4,
-                    (255, 0, 0),
-                    1,
-                    cv.LINE_AA,
-                )
-
-        # Save result (keep as RGB for consistency with self.image)
-        self.frame_with_masks_and_centers = blended
-
     def centroid_segmentation(self, map):
-        """
-        Connected component analysis to find the region with the highest median value, and return the centroid of each region.
-        """
-        resize_image_format = (64, 64)
-        im_resized = sit.resize(map, resize_image_format)
-        # Apply gaussian blur, threshold and finally labeling the image
-        label_map = sim.label(cv.GaussianBlur(im_resized, ksize=(5, 5), sigmaX=1) > 0.3)
+        return centroid_and_bbox(map)
 
-        # segmentation
-        regions = sim.regionprops(label_map)
+    def _refresh_debug_records(self):
+        records = []
+        for entity in self.environment_description_list:
+            if not getattr(entity, "found", False):
+                continue
+            record = {
+                "name": entity.name,
+                "base_name": getattr(entity, "base_name", None),
+                "source_name": getattr(entity, "source_name", None),
+                "backend": getattr(entity, "perception_backend", self.segmentation_backend),
+                "prompt": getattr(entity, "segmentation_prompt", None),
+                "label": getattr(entity, "detection_label", None),
+                "score": getattr(entity, "detection_score", None),
+                "bbox": [float(value) for value in entity.bbox] if entity.bbox is not None else None,
+                "pixel": [int(value) for value in entity.pixel_pos] if entity.pixel_pos is not None else None,
+                "distance_m": float(entity.distance_m) if entity.distance_m is not None else None,
+                "distance_valid": bool(entity.distance_valid),
+                "robot_xyz": (
+                    [float(value) for value in entity.robot_frame_pos[:3]]
+                    if entity.robot_frame_pos is not None
+                    else None
+                ),
+                "mask_pixels": int(np.count_nonzero(entity.mask > 127)) if entity.mask is not None else None,
+                "scene_relations": list(getattr(entity, "scene_relations", []) or []),
+                "debug_metadata": getattr(entity, "debug_metadata", {}),
+            }
+            records.append(record)
+        self.debug_records = records
 
-        # If no regions are found, return None
-        if regions == []:
-            return None, None
+    def _validate_candidates_with_depth(self, candidates, image_np):
+        candidates = list(candidates or [])
+        before = len(candidates)
+        candidates = self.depth_mask_validator.clean_candidates(
+            candidates,
+            depth_image_m=self.depth_image_m,
+            image_np=image_np,
+        )
+        candidates = dedupe_candidates(candidates)
+        if self.debug_rgbd and before != len(candidates):
+            print(
+                "[depth validation] "
+                f"kept={len(candidates)} rejected={before - len(candidates)}"
+            )
+        return candidates
 
-        # find the region with the highest median value
-        median, best_region = -1, None
-        for region in regions:
-            values = im_resized[region.coords[:, 0], region.coords[:, 1]]
-            if np.median(values) > median:
-                median = np.median(values)
-                best_region = region
+    # ------------------------------------------------------------------
+    # Candidate collection
+    # ------------------------------------------------------------------
+    def _get_segmentation_backend(self):
+        if self._segmentation_backend_adapter is None:
+            self._segmentation_backend_adapter = create_segmentation_backend(
+                self.backend_config,
+                self.device,
+            )
+        return self._segmentation_backend_adapter
 
-        # Calculate the centroid and bounding box of the best region
-        centroid = list(best_region.centroid)
-        centroid[0] *= map.shape[0] / resize_image_format[0]
-        centroid[1] *= map.shape[1] / resize_image_format[1]
+    def _candidate_from_mask(
+        self,
+        *,
+        raw_mask,
+        score: float,
+        prompt: str,
+        label: str,
+        image_np,
+        orig_w: int,
+        orig_h: int,
+        backend: str,
+        source_id: str,
+        metadata: dict | None = None,
+    ) -> DetectionCandidate | None:
+        mask_uint8 = mask_to_uint8(raw_mask)
+        if mask_uint8 is None:
+            return None
+        center, bbox = centroid_and_bbox(mask_uint8)
+        if center is None or bbox is None:
+            return None
 
-        bbox = list(best_region.bbox)
-        bbox[0] *= map.shape[0] / resize_image_format[0]
-        bbox[2] *= map.shape[0] / resize_image_format[0]
-        bbox[1] *= map.shape[1] / resize_image_format[1]
-        bbox[3] *= map.shape[1] / resize_image_format[1]
+        mask_h, mask_w = mask_uint8.shape[:2]
+        if mask_h <= 0 or mask_w <= 0:
+            return None
+        scale_x = float(orig_w) / float(mask_w)
+        scale_y = float(orig_h) / float(mask_h)
+        full_mask = resize_mask_to_shape(mask_uint8, image_np.shape)
+        if full_mask is None:
+            return None
+        scaled_center = (float(center[0]) * scale_x, float(center[1]) * scale_y)
+        scaled_bbox = [
+            float(bbox[0]) * scale_x,
+            float(bbox[1]) * scale_y,
+            float(bbox[2]) * scale_x,
+            float(bbox[3]) * scale_y,
+        ]
+        from src.perception_geometry import masked_mean_rgb
 
-        centroid = centroid[::-1]
-        bbox = [bbox[1], bbox[0], bbox[3], bbox[2]]
+        return DetectionCandidate(
+            source_id=source_id,
+            backend=backend,
+            prompt=str(prompt or ""),
+            label=str(label or ""),
+            score=float(score),
+            bbox=scaled_bbox,
+            center=scaled_center,
+            mask=full_mask,
+            area=bbox_area(scaled_bbox),
+            mean_rgb=masked_mean_rgb(image_np, full_mask),
+            metadata=dict(metadata or {}),
+        )
 
-        return centroid, bbox
+    def _candidate_from_bbox(
+        self,
+        *,
+        bbox,
+        score: float,
+        prompt: str,
+        label: str,
+        backend: str,
+        source_id: str,
+        mask=None,
+        metadata: dict | None = None,
+    ) -> DetectionCandidate | None:
+        if bbox is None:
+            return None
+        try:
+            x0, y0, x1, y1 = [float(value) for value in bbox]
+        except Exception:
+            return None
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return DetectionCandidate(
+            source_id=source_id,
+            backend=backend,
+            prompt=str(prompt or ""),
+            label=str(label or ""),
+            score=float(score),
+            bbox=[x0, y0, x1, y1],
+            center=((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+            mask=mask,
+            area=bbox_area([x0, y0, x1, y1]),
+            metadata=dict(metadata or {}),
+        )
 
+    def _collect_text_candidates(
+        self,
+        backend,
+        image_pil,
+        prompt_variants: Iterable[str],
+        image_np,
+        orig_w: int,
+        orig_h: int,
+    ) -> list[DetectionCandidate]:
+        all_candidates: list[DetectionCandidate] = []
+        for prompt in list(dict.fromkeys([str(p).strip() for p in prompt_variants if str(p).strip()])):
+            with self._autocast():
+                result = backend.predict_text(image_pil, prompt)
+            if not isinstance(result, dict):
+                continue
+
+            masks = result.get("masks")
+            scores = to_numpy_array(result.get("scores"))
+            labels = result.get("labels") or []
+            if masks is None or scores is None or len(masks) == 0 or np.size(scores) == 0:
+                if self.debug_rgbd:
+                    print(f"[{backend.name} candidates] prompt='{prompt}' -> 0 candidate(s)")
+                continue
+
+            scores = np.asarray(scores, dtype=np.float32).reshape(-1)
+            count = min(len(masks), len(scores))
+            prompt_candidates = []
+            for idx in range(count):
+                label = labels[idx] if idx < len(labels) else ""
+                candidate = self._candidate_from_mask(
+                    raw_mask=masks[idx],
+                    score=float(scores[idx]),
+                    prompt=prompt,
+                    label=label,
+                    image_np=image_np,
+                    orig_w=orig_w,
+                    orig_h=orig_h,
+                    backend=backend.name,
+                    source_id=f"{backend.name}:{prompt}:{idx}",
+                    metadata={"raw_index": idx},
+                )
+                if candidate is not None:
+                    prompt_candidates.append(candidate)
+            if self.debug_rgbd:
+                print(
+                    f"[{backend.name} candidates] prompt='{prompt}' raw={count} "
+                    f"usable={len(prompt_candidates)}"
+                )
+                self._log_candidates(prompt_candidates)
+            all_candidates.extend(prompt_candidates)
+        return self._validate_candidates_with_depth(
+            dedupe_candidates(all_candidates),
+            image_np=image_np,
+        )
+
+    def _collect_reference_candidates(
+        self,
+        backend,
+        image_pil,
+        refs: list[VisualReference],
+        image_np,
+        orig_w: int,
+        orig_h: int,
+    ) -> list[DetectionCandidate]:
+        reference_names = [ref.raw_name for ref in refs]
+        result = backend.predict_references(
+            image_pil,
+            references=reference_names,
+            candidate_objects=self.vlm_candidate_objects,
+        )
+        raw_response = result.get("raw_response", "") if isinstance(result, dict) else ""
+        detections = result.get("detections", []) if isinstance(result, dict) else []
+        if self.debug_rgbd:
+            print(f"[{backend.name} raw] {raw_response}")
+            print(f"[{backend.name} detections] raw={len(detections)}")
+
+        candidates = []
+        for idx, detection in enumerate(detections):
+            label = detection.get("name", "")
+            raw_mask = detection.get("mask")
+            candidate = self._candidate_from_mask(
+                raw_mask=raw_mask,
+                score=float(detection.get("score", 1.0)),
+                prompt=backend.name,
+                label=label,
+                image_np=image_np,
+                orig_w=orig_w,
+                orig_h=orig_h,
+                backend=backend.name,
+                source_id=f"{backend.name}:{idx}",
+                metadata={"raw_detection": detection.get("raw", detection)},
+            )
+            if candidate is None:
+                fallback_mask = resize_mask_to_shape(raw_mask, image_np.shape) if raw_mask is not None else None
+                candidate = self._candidate_from_bbox(
+                    bbox=detection.get("bbox"),
+                    score=float(detection.get("score", 1.0)),
+                    prompt=backend.name,
+                    label=label,
+                    backend=backend.name,
+                    source_id=f"{backend.name}:{idx}:bbox",
+                    mask=fallback_mask,
+                    metadata={"raw_detection": detection.get("raw", detection)},
+                )
+            if candidate is None:
+                continue
+            candidate.metadata["source_bbox"] = detection.get("bbox")
+            candidate.label_meta = self.reference_parser.parse_label(label)
+            candidates.append(candidate)
+
+        candidates = self._validate_candidates_with_depth(
+            dedupe_candidates(candidates),
+            image_np=image_np,
+        )
+        if self.debug_rgbd:
+            print(f"[{backend.name} candidates] usable={len(candidates)}")
+            self._log_candidates(candidates)
+        return candidates
+
+    def _log_candidates(self, candidates: Iterable[DetectionCandidate]):
+        for idx, candidate in enumerate(candidates):
+            bbox_text = ", ".join(f"{value:.1f}" for value in candidate.bbox)
+            print(
+                f"  cand idx={idx} label='{candidate.label}' prompt='{candidate.prompt}' "
+                f"score={candidate.score:.3f} bbox=[{bbox_text}] "
+                f"center=({candidate.center[0]:.1f}, {candidate.center[1]:.1f})"
+            )
+
+    # ------------------------------------------------------------------
+    # Assignment -> Entity
+    # ------------------------------------------------------------------
+    def _annotate_entity(
+        self,
+        entity: Entity,
+        ref: VisualReference,
+        candidate: DetectionCandidate,
+    ) -> Entity:
+        entity.base_name = ref.class_label or entity.base_name
+        entity.source_name = ref.raw_name or entity.source_name
+        entity.segmentation_prompt = ref.canonical_prompt or candidate.prompt or entity.segmentation_prompt
+        entity.image_position_hint = ref.spatial
+        entity.detection_score = float(candidate.score)
+        entity.detection_label = candidate.label
+        entity.perception_backend = candidate.backend
+        entity.debug_metadata = candidate.debug_dict()
+        return entity
+
+    def _make_entity_from_assignment(
+        self,
+        assignment: AssignedDetection,
+        name_override: str | None = None,
+    ) -> Entity:
+        ref = assignment.reference
+        candidate = assignment.candidate
+        entity = ref.entity
+        if name_override is not None:
+            entity.name = name_override
+        self._annotate_entity(entity, ref, candidate)
+        estimate = self.distance_estimator.estimate(
+            self.depth_image_m, bbox=candidate.bbox, mask=candidate.mask
+        )
+        pixel_pos = self._pixel_from_estimate_or_centroid(estimate, candidate.center)
+        entity.update_position(
+            pixel_pos,
+            bbox=candidate.bbox,
+            mask=candidate.mask,
+            distance_estimate=estimate,
+        )
+        entity.tracked = True
+        self._log_rgbd_position_estimate(entity, estimate, candidate.bbox)
+        return entity
+
+    def _emit_assignments(
+        self,
+        assignments: list[AssignedDetection],
+        *,
+        used_candidates: list[DetectionCandidate],
+        emitted_names: set[str],
+        duplicate_name_counts: dict[str, int] | None = None,
+        duplicate_seen: dict[str, int] | None = None,
+    ) -> list[Entity]:
+        emitted = []
+        duplicate_name_counts = duplicate_name_counts or {}
+        duplicate_seen = duplicate_seen or {}
+        for assignment in assignments:
+            ref = assignment.reference
+            candidate = assignment.candidate
+            if candidate_overlaps_used(candidate, used_candidates):
+                print(
+                    f"[{candidate.backend} reject] '{ref.raw_name}' candidate overlaps "
+                    "an already assigned bbox/mask."
+                )
+                continue
+
+            output_name = ref.raw_name
+            if duplicate_name_counts.get(output_name, 0) > 1:
+                duplicate_seen[output_name] = duplicate_seen.get(output_name, 0) + 1
+                output_name = f"{safe_instance_prefix(output_name)}_{duplicate_seen[output_name]}"
+            if output_name in emitted_names:
+                print(f"[{candidate.backend} reject] duplicate entity name '{output_name}'")
+                continue
+
+            entity = self._make_entity_from_assignment(assignment, name_override=output_name)
+            bbox_text = ", ".join(f"{value:.1f}" for value in candidate.bbox)
+            print(
+                f"[{candidate.backend} assign] '{entity.name}' <- "
+                f"prompt='{candidate.prompt}' label='{candidate.label}' "
+                f"score={candidate.score:.3f} bbox=[{bbox_text}]"
+            )
+            emitted.append(entity)
+            used_candidates.append(candidate)
+            emitted_names.add(entity.name)
+        return emitted
+
+    # ------------------------------------------------------------------
+    # Segmentation paths
+    # ------------------------------------------------------------------
     @staticmethod
     def _instance_group_key(name):
-        """Exact-label grouping key for duplicate VLM outputs.
-
-        This intentionally does NOT canonicalize labels like "left red cube"
-        into "cube". It only groups truly identical VLM strings, which keeps
-        the perception behavior close to the original SVLR pipeline while still
-        allowing outputs such as ["cube", "cube"] to produce cube_1/cube_2.
-        """
         return " ".join(str(name or "").strip().lower().split())
 
-    @staticmethod
-    def _safe_instance_prefix(name):
-        text = str(name or "object").strip().replace(" ", "_")
-        text = "".join(ch for ch in text if ch.isalnum() or ch in "_-")
-        return text or "object"
-
-    @staticmethod
-    def _to_numpy_array(values):
-        if values is None:
-            return None
-        if isinstance(values, torch.Tensor):
-            values = values.detach().cpu().numpy()
-        return np.asarray(values)
-
-    def _mask_to_uint8(self, mask):
-        mask_np = self._to_numpy_array(mask)
-        if mask_np is None:
-            return None
-        mask_np = np.squeeze(mask_np)
-        if mask_np.ndim != 2:
-            return None
-        if mask_np.dtype != np.uint8:
-            if mask_np.max() <= 1.0:
-                mask_np = (mask_np > 0.5).astype(np.uint8) * 255
-            else:
-                mask_np = (mask_np > 127).astype(np.uint8) * 255
-        else:
-            mask_np = (mask_np > 127).astype(np.uint8) * 255
-        return mask_np
-
-    @staticmethod
-    def _mask_iou(mask_a, mask_b):
-        if mask_a is None or mask_b is None:
-            return 0.0
-        a = np.asarray(mask_a) > 127
-        b = np.asarray(mask_b) > 127
-        if a.shape != b.shape:
-            return 0.0
-        inter = np.logical_and(a, b).sum()
-        union = np.logical_or(a, b).sum()
-        if union == 0:
-            return 0.0
-        return float(inter) / float(union)
-
-    def _select_best_masks(self, masks, scores, desired_count):
-        """Return up to desired_count high-score, non-duplicate masks.
-
-        For normal single labels this is equivalent to the original SVLR behavior:
-        keep only the best mask. For duplicate VLM labels, keep top-K masks so
-        multiple identical/similar objects can be represented.
-        """
-        if masks is None or len(masks) == 0:
-            return []
-        scores_np = self._to_numpy_array(scores)
-        if scores_np is None or np.size(scores_np) == 0:
-            return []
-        scores_np = np.asarray(scores_np, dtype=np.float32).reshape(-1)
-        n = min(len(masks), len(scores_np))
-        selected = []
-        for idx in np.argsort(scores_np[:n])[::-1]:
-            mask = self._mask_to_uint8(masks[int(idx)])
-            if mask is None:
-                continue
-            # Avoid returning the same mask twice if the backend duplicates boxes.
-            if any(self._mask_iou(mask, existing_mask) >= 0.75 for existing_mask, _ in selected):
-                continue
-            selected.append((mask, float(scores_np[int(idx)])))
-            if len(selected) >= max(1, int(desired_count)):
-                break
-        return selected
-
-    def segmentation(self):
-        print(f"Run Image Segmentation model {self.seg_model_name}")
-        model = LangSAM()
-
-        image_pil = self.image.convert("RGB").copy()
-        image_np = np.array(image_pil)
-        orig_w, orig_h = self.image.size
-
-        # Original SVLR behavior: use the VLM text itself as segmentation prompt.
-        # Minimal extension: if the VLM lists the exact same object label multiple
-        # times, keep top-K masks and rename them label_1, label_2, ... .
+    def _segment_langsam_compatible(self, backend, image_pil, image_np, orig_w, orig_h):
         groups = {}
         for entity in list(self.environment_description_list):
             key = self._instance_group_key(entity.name)
-            if not key:
-                continue
-            groups.setdefault(key, []).append(entity)
+            if key:
+                groups.setdefault(key, []).append(entity)
 
         if not groups:
             print("No VLM objects to segment.")
@@ -602,205 +858,299 @@ class Perception:
             return
 
         segmented_entities = []
-
         for grouped_entities in groups.values():
             prompt = grouped_entities[0].name
             desired_count = len(grouped_entities)
             duplicate_group = desired_count > 1
-
-            with torch.cuda.amp.autocast(dtype=torch.float16):
-                result = model.predict([image_pil], [prompt])[0]
-
-            masks = result.get("masks") if isinstance(result, dict) else None
-            scores = result.get("scores") if isinstance(result, dict) else None
-            selected_masks = self._select_best_masks(masks, scores, desired_count)
-
-            if not selected_masks:
+            candidates = self._collect_text_candidates(
+                backend,
+                image_pil,
+                [prompt],
+                image_np,
+                orig_w,
+                orig_h,
+            )
+            selected = sorted(candidates, key=lambda c: c.score, reverse=True)[:desired_count]
+            if not selected:
                 print(f"No segmentation found for '{prompt}', skipping.")
                 continue
-
             if duplicate_group:
                 print(
                     f"[base+duplicates segmentation] prompt='{prompt}' "
-                    f"duplicate_count={desired_count} -> kept {len(selected_masks)} mask(s)"
+                    f"duplicate_count={desired_count} -> kept {len(selected)} mask(s)"
                 )
             else:
                 print(f"[base segmentation] prompt='{prompt}' -> kept best mask")
 
-            for instance_idx, (raw_mask, score) in enumerate(selected_masks, start=1):
-                center, bbox = self.centroid_segmentation(raw_mask)
-                if center is None or bbox is None:
+            used_in_group = []
+            for instance_idx, candidate in enumerate(selected, start=1):
+                if any(mask_iou(candidate.mask, used.mask) >= 0.75 for used in used_in_group):
                     continue
-
-                mask_h, mask_w = raw_mask.shape[:2]
-                center = [
-                    center[0] * orig_w / mask_w,
-                    center[1] * orig_h / mask_h,
-                ]
-                x0, y0, x1, y1 = bbox
-                bbox = [
-                    x0 * orig_w / mask_w,
-                    y0 * orig_h / mask_h,
-                    x1 * orig_w / mask_w,
-                    y1 * orig_h / mask_h,
-                ]
-
                 if duplicate_group:
-                    entity_name = f"{self._safe_instance_prefix(prompt)}_{instance_idx}"
-                    entity = Entity(entity_name, self.robot_camera)
+                    entity_name = f"{safe_instance_prefix(prompt)}_{instance_idx}"
+                    entity = Entity(
+                        entity_name,
+                        self.robot_camera,
+                        base_name=prompt,
+                        source_name=prompt,
+                        segmentation_prompt=prompt,
+                        instance_index=instance_idx,
+                        instance_count=desired_count,
+                    )
                 else:
                     entity = grouped_entities[0]
-
-                mask = self._resize_mask_to_shape(raw_mask, image_np.shape)
-                estimate = self.distance_estimator.estimate(
-                    self.depth_image_m, bbox=bbox, mask=mask
+                ref = VisualReference(
+                    entity=entity,
+                    raw_name=prompt,
+                    norm_name=self._instance_group_key(prompt),
+                    class_label=prompt,
+                    canonical_prompt=prompt,
+                    prompt_variants=[prompt],
                 )
-                pixel_pos = self._pixel_from_estimate_or_centroid(estimate, center)
-                entity.update_position(
-                    pixel_pos,
-                    bbox=bbox,
-                    mask=mask,
-                    distance_estimate=estimate,
-                )
-                self._log_rgbd_position_estimate(entity, estimate, bbox)
-                segmented_entities.append(entity)
+                assignment = AssignedDetection(ref, candidate, candidate.score)
+                segmented_entities.append(self._make_entity_from_assignment(assignment))
+                used_in_group.append(candidate)
 
-        if not segmented_entities:
-            print("No objects found in segmentation.")
+        self.environment_description_list = segmented_entities
+
+    def _segment_text_prompt_backend(self, backend, image_pil, image_np, orig_w, orig_h):
+        refs = [self.reference_parser.parse(entity) for entity in self.environment_description_list]
+        groups: dict[str, list[VisualReference]] = {}
+        for ref in refs:
+            if ref.group_key:
+                groups.setdefault(ref.group_key, []).append(ref)
+
+        segmented_entities = []
+        used_candidates: list[DetectionCandidate] = []
+        emitted_names: set[str] = set()
+
+        for group_refs in groups.values():
+            prompt_variants = []
+            for ref in group_refs:
+                prompt_variants.extend(ref.prompt_variants)
+            prompt_variants = list(dict.fromkeys(prompt_variants))
+            ref_names = [ref.raw_name for ref in group_refs]
+            print(f"[{backend.name} group] refs={ref_names} prompts={prompt_variants}")
+
+            candidates = self._collect_text_candidates(
+                backend,
+                image_pil,
+                prompt_variants,
+                image_np,
+                orig_w,
+                orig_h,
+            )
+            if not candidates:
+                print(f"[{backend.name} reject] no candidates for refs={ref_names}")
+                continue
+            if len(group_refs) > 1 and len(candidates) < len(group_refs):
+                print(
+                    f"[{backend.name} reject] insufficient unique candidates for "
+                    f"refs={ref_names}: candidates={len(candidates)}"
+                )
+                continue
+
+            assignments = self.assigner.assign_text_prompt_group(
+                group_refs,
+                candidates,
+                image_width=orig_w,
+                image_height=orig_h,
+            )
+            duplicate_counts = {}
+            for ref in group_refs:
+                duplicate_counts[ref.raw_name] = duplicate_counts.get(ref.raw_name, 0) + 1
+            segmented_entities.extend(
+                self._emit_assignments(
+                    assignments,
+                    used_candidates=used_candidates,
+                    emitted_names=emitted_names,
+                    duplicate_name_counts=duplicate_counts,
+                    duplicate_seen={},
+                )
+            )
+
+        self.environment_description_list = segmented_entities
+
+    def _segment_reference_grounding_backend(self, backend, image_pil, image_np, orig_w, orig_h):
+        refs = [self.reference_parser.parse(entity) for entity in self.environment_description_list]
+        if not refs:
+            print(f"[{backend.name} reject] no VLM references to localize")
             self.environment_description_list = []
             return
 
-        self.environment_description_list = segmented_entities
+        print(f"[{backend.name}] refs={[ref.raw_name for ref in refs]}")
+        candidates = self._collect_reference_candidates(
+            backend,
+            image_pil,
+            refs,
+            image_np,
+            orig_w,
+            orig_h,
+        )
+        if not candidates:
+            print(f"[{backend.name} reject] no usable bbox/SAM candidates")
+            self.environment_description_list = []
+            return
+
+        assignments = self.assigner.assign_reference_grounding(
+            refs,
+            candidates,
+            parser=self.reference_parser,
+            image_width=orig_w,
+            image_height=orig_h,
+        )
+        if not assignments:
+            print(f"[{backend.name} reject] no valid semantic/geometric assignments")
+            self.environment_description_list = []
+            return
+
+        self.environment_description_list = self._emit_assignments(
+            assignments,
+            used_candidates=[],
+            emitted_names=set(),
+        )
+
+    def segmentation(self):
+        backend = self._get_segmentation_backend()
+        print(f"Run Image Segmentation model {backend.name}")
+
+        image_pil = self.image.convert("RGB").copy()
+        image_np = np.array(image_pil)
+        orig_w, orig_h = self.image.size
+
+        if self.segmentation_backend == "langsam":
+            self._segment_langsam_compatible(backend, image_pil, image_np, orig_w, orig_h)
+        elif backend.supports_text_prompts:
+            self._segment_text_prompt_backend(backend, image_pil, image_np, orig_w, orig_h)
+        elif backend.supports_reference_grounding:
+            self._segment_reference_grounding_backend(backend, image_pil, image_np, orig_w, orig_h)
+        else:
+            raise RuntimeError(f"Backend {backend.name} has no supported perception mode.")
+
+        if not self.environment_description_list:
+            print(f"No objects found in {backend.name} segmentation.")
+        self._update_scene_graph()
         self.build_frame_with_masks_and_centers(image_np)
+        self._refresh_debug_records()
 
     def segment_one_entity(self, entity_name: str):
-        """
-        Segment one entity from the image and add it to the environment description list.
-        Returns True if successful, False otherwise.
-        """
-        print(
-            f"Run Image Segmentation model {self.seg_model_name} for entity '{entity_name}'"
-        )
-        # Initialize model
-        model = LangSAM()
-
-        # Convert PIL to RGB and keep original NumPy for processing
+        print(f"Run Image Segmentation model {self.seg_model_name} for entity '{entity_name}'")
+        backend = self._get_segmentation_backend()
         image_pil = self.image.convert("RGB").copy()
-        # image_np = np.array(image_pil)
+        image_np = np.array(image_pil)
+        orig_w, orig_h = self.image.size
 
-        with torch.cuda.amp.autocast(dtype=torch.float16):
-            result = model.predict([image_pil], [entity_name])[0]
+        entity = Entity(entity_name, self.robot_camera)
+        ref = self.reference_parser.parse(entity)
+        if backend.supports_text_prompts:
+            candidates = self._collect_text_candidates(
+                backend,
+                image_pil,
+                ref.prompt_variants or [entity_name],
+                image_np,
+                orig_w,
+                orig_h,
+            )
+            assignments = [
+                AssignedDetection(ref, candidate, candidate.score)
+                for candidate in sorted(candidates, key=lambda c: c.score, reverse=True)[:1]
+            ]
+        elif backend.supports_reference_grounding:
+            candidates = self._collect_reference_candidates(
+                backend,
+                image_pil,
+                [ref],
+                image_np,
+                orig_w,
+                orig_h,
+            )
+            assignments = self.assigner.assign_reference_grounding(
+                [ref],
+                candidates,
+                parser=self.reference_parser,
+                image_width=orig_w,
+                image_height=orig_h,
+            )
+        else:
+            assignments = []
 
-        # Take only the highest‑confidence mask
-        masks = result["masks"]
-        scores = result["scores"]
-        if scores is None or np.size(scores) == 0 or masks is None or len(masks) == 0:
+        if not assignments:
             print(f"No segmentation found for '{entity_name}', skipping.")
             return False
 
-        best_idx = int(np.argmax(scores))
-        best_mask = masks[best_idx].astype(np.uint8) * 255
-
-        # Compute centroid & bbox
-        center, bbox = self.centroid_segmentation(best_mask)
-        if center is None or bbox is None:
-            return False
-        # Store 2D center
-        center[0] = center[0] * self.image.size[0] / best_mask.shape[1]
-        center[1] = center[1] * self.image.size[1] / best_mask.shape[0]
-        # Scale bounding boxes
-        x0, y0, x1, y1 = bbox
-        bbox = [
-            x0 * self.image.size[0] / best_mask.shape[1],
-            y0 * self.image.size[1] / best_mask.shape[0],
-            x1 * self.image.size[0] / best_mask.shape[1],
-            y1 * self.image.size[1] / best_mask.shape[0],
-        ]
-
-        # After computing mask and bbox
-        entity = Entity(entity_name, self.robot_camera)
-        mask = self._resize_mask_to_shape(
-            best_mask, (self.image.size[1], self.image.size[0])
-        )
-        estimate = self.distance_estimator.estimate(
-            self.depth_image_m, bbox=bbox, mask=mask
-        )
-        pixel_pos = self._pixel_from_estimate_or_centroid(estimate, center)
-        entity.update_position(
-            pixel_pos,
-            bbox=bbox,
-            mask=mask,
-            distance_estimate=estimate,
-        )
-        self._log_rgbd_position_estimate(entity, estimate, bbox)
-
-        # Initialize EdgeTam session
-        session = self.edgetam_processor.init_video_session(
-            inference_device=self.device, dtype=torch.float16
-        )
-        inputs = self.edgetam_processor(
-            self.image.convert("RGB"), device=self.device, return_tensors="pt"
-        )
-        original_size = inputs.original_sizes[0]
-        x0, y0, x1, y1 = map(int, bbox)
-        input_boxes = [[[x0, y0, x1, y1]]]
-        self.edgetam_processor.add_inputs_to_inference_session(
-            inference_session=session,
-            frame_idx=0,
-            obj_ids=1,
-            input_boxes=input_boxes,
-            original_size=original_size,
-        )
-        self.inference_sessions[entity_name] = session
-        entity.tracked = True
+        entity = self._make_entity_from_assignment(assignments[0], name_override=entity_name)
         entity.found = True
+        entity.tracked = True
 
-        #  Check if entity with same name already exists, if so replace it
-        for i, existing_entity in enumerate(self.environment_description_list):
+        if self.enable_edgetam_tracking:
+            session = self.edgetam_processor.init_video_session(
+                inference_device=self.device, dtype=torch.float16
+            )
+            inputs = self.edgetam_processor(
+                self.image.convert("RGB"), device=self.device, return_tensors="pt"
+            )
+            x0, y0, x1, y1 = map(int, entity.bbox)
+            self.edgetam_processor.add_inputs_to_inference_session(
+                inference_session=session,
+                frame_idx=0,
+                obj_ids=1,
+                input_boxes=[[[x0, y0, x1, y1]]],
+                original_size=inputs.original_sizes[0],
+            )
+            self.inference_sessions[entity_name] = session
+
+        for idx, existing_entity in enumerate(self.environment_description_list):
             if existing_entity.name == entity_name:
-                self.environment_description_list[i] = entity
+                self.environment_description_list[idx] = entity
+                self._update_scene_graph()
+                self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
+                self._refresh_debug_records()
                 return True
-
         self.environment_description_list.append(entity)
-
+        self._update_scene_graph()
+        self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
+        self._refresh_debug_records()
         return True
 
-    def run(self, image, depth_image_m=None):
+    def run(self, image, depth_image_m=None, vlm_image=None):
         self.depth_image_m = depth_image_m
+        self.debug_records = []
 
-        # Convert BGR (OpenCV) to RGB
         self.image = Image.fromarray(cv.cvtColor(image, cv.COLOR_BGR2RGB))
+        image_rgb_np = np.array(self.image.convert("RGB"))
 
-        # Convert to base64 string
+        vlm_source = vlm_image if vlm_image is not None else image
+        vlm_pil = Image.fromarray(cv.cvtColor(vlm_source, cv.COLOR_BGR2RGB))
+        self._save_input_debug_images(vlm_pil, self.image)
         buffered = BytesIO()
-        self.image.save(buffered, format="JPEG")
+        vlm_pil.save(buffered, format="JPEG")
         ollama_image = base64.b64encode(buffered.getvalue()).decode("utf-8")
-
-        # VLM
-        print("Starting VLM")
+        if vlm_image is not None:
+            print("Starting VLM with alternate RGB image")
+        else:
+            print("Starting VLM")
         vlm = VLM(
             self.vlm_name,
             ollama_image,
             candidate_objects=self.vlm_candidate_objects,
+            candidate_guidance=self.vlm_candidate_guidance,
         )
         entities_name_found = vlm.run_and_parse()
         self.environment_description_list = [
             Entity(name, self.robot_camera) for name in entities_name_found
         ]
 
-        # Segmentation
         print("Starting Segmentation")
         self.segmentation()
 
-        # Estimate camera-to-object distance when depth is available.
         self.update_object_distances(depth_image_m)
-        self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
-
-        # Initialize trackers
+        self._update_scene_graph()
+        self.build_frame_with_masks_and_centers(image_rgb_np)
+        self._refresh_debug_records()
         self.initialize_trackers()
 
         return (
             self.environment_description_list,
             vlm.raw_output,
-            cv.cvtColor(self.frame_with_masks_and_centers, cv.COLOR_RGB2BGR),
+            self.frame_with_masks_and_centers,
         )

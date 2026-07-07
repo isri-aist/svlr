@@ -41,11 +41,15 @@ class SVLR:
         self.vlm_output = ""
         self.objects_found = ""
         self.camera_frame = None
+        self.vlm_camera_frame = None
         self.frame_with_masks_and_centers = None
         self.depth_image_m = None
         self.depth_frame = None
         self.camera_intrinsics = None
+        self.camera_world_xyz_image_m = None
+        self.camera_control_metadata = {}
         self.action_progress = ""
+        self.perception_debug = []
         self.depth_temporal_window = 5
         self._depth_history = []
         self.debug_rgbd_perception = bool(getattr(self.args, "debug_rgbd_perception", False))
@@ -291,21 +295,100 @@ class SVLR:
             return False
         return True
 
-    def process_vlm(self):
+    def _current_perception_display_frame(self):
+        """Return the latest RGB frame shown in Gradio, including perception overlays.
+
+        The public /process_vlm API is used by the RMBench driver and must keep
+        returning only text/object outputs. The Gradio button wrappers can call
+        this helper to also refresh the image component with the bbox/mask
+        overlay produced by perception.run().
+        """
+        frame = self.frame_with_masks_and_centers
+        if frame is None and self.camera_frame is not None:
+            frame = cv2.cvtColor(self.camera_frame, cv2.COLOR_BGR2RGB)
+        if frame is None:
+            return None
+
+        frame = np.asarray(frame)
+        if frame.dtype != np.uint8:
+            frame = np.clip(frame, 0, 255).astype(np.uint8)
+        frame = frame.copy()
+
+        # Always persist the last overlay so debugging does not depend on
+        # Gradio's live stream refresh timing.
+        try:
+            debug_path = getattr(self.args, "perception_overlay_debug_path", "") or "/tmp/svlr_last_perception_overlay.png"
+            # cv2.imwrite expects BGR. The UI frame is RGB in normal Gradio paths.
+            cv2.imwrite(debug_path, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+        except Exception as exc:
+            if self.debug_rgbd_perception:
+                print(f"[gradio overlay] failed to save debug overlay: {exc}")
+        return frame
+
+    def _current_perception_debug_records(self):
+        perception = getattr(getattr(self, "controller", None), "perception", None)
+        if perception is None:
+            return []
+        return list(getattr(perception, "debug_records", []) or [])
+
+    def _process_vlm_core(self):
         self.perception_pipeline_is_running = True
-        if not self._refresh_camera_frame_once():
-            self.perception_pipeline_is_running = False
-            return "", []
-        depth_for_perception = self._temporal_median_depth_for_perception()
-        self.objects_found, self.vlm_output, self.frame_with_masks_and_centers = (
-            self.controller.perception_run(
-                self.camera_frame, depth_image_m=depth_for_perception
+        try:
+            if not self._refresh_camera_frame_once():
+                return False
+            depth_for_perception = self._temporal_median_depth_for_perception()
+            self.objects_found, self.vlm_output, self.frame_with_masks_and_centers = (
+                self.controller.perception_run(
+                    self.camera_frame,
+                    depth_image_m=depth_for_perception,
+                    vlm_image=self.vlm_camera_frame,
+                )
             )
-        )
-        self.robot_controller.perception_pipeline_has_run = True
-        print("VLM processing done")
-        self.perception_pipeline_is_running = False
+            self.perception_debug = self._current_perception_debug_records()
+            self.robot_controller.perception_pipeline_has_run = True
+            print("VLM processing done")
+            return True
+        finally:
+            self.perception_pipeline_is_running = False
+
+    def process_vlm(self):
+        """Public API used by RMBench gradio_client.
+
+        Keep this signature unchanged: RMBench expects /process_vlm to return
+        only the VLM raw output and the object list.
+        """
+        if not self._process_vlm_core():
+            return "", []
         return self.vlm_output, self.objects_found
+
+    def process_vlm_for_display_rgb(self):
+        """UI-only VLM run that also refreshes the RGB image overlay."""
+        if not self._process_vlm_core():
+            return "", [], self._current_perception_display_frame(), self._current_perception_debug_records()
+        return (
+            self.vlm_output,
+            self.objects_found,
+            self._current_perception_display_frame(),
+            self._current_perception_debug_records(),
+        )
+
+    def process_vlm_for_display_rgbd(self):
+        """UI-only VLM run that refreshes RGB bbox/mask overlay and depth view."""
+        if not self._process_vlm_core():
+            return (
+                "",
+                [],
+                self._current_perception_display_frame(),
+                self._depth_to_display_image(self.depth_image_m),
+                self._current_perception_debug_records(),
+            )
+        return (
+            self.vlm_output,
+            self.objects_found,
+            self._current_perception_display_frame(),
+            self._depth_to_display_image(self.depth_image_m),
+            self._current_perception_debug_records(),
+        )
 
     # -------------------------
     # Camera generator
@@ -396,10 +479,12 @@ class SVLR:
 
     def _copy_camera_state(self, camera_frame):
         self.camera_frame = camera_frame.color_bgr
+        self.vlm_camera_frame = getattr(camera_frame, "vlm_color_bgr", None)
         self.depth_image_m = camera_frame.depth_image_m
         self.depth_frame = camera_frame.depth_frame
         self.camera_intrinsics = camera_frame.intrinsics
         self.camera_world_xyz_image_m = getattr(camera_frame, "world_xyz_image_m", None)
+        self.camera_control_metadata = getattr(camera_frame, "control_metadata", None) or {}
         self._update_depth_history(self.depth_image_m)
 
         # Keep the argparse object visible to downstream code without changing
@@ -408,6 +493,7 @@ class SVLR:
         setattr(self.args, "depth_frame", self.depth_frame)
         setattr(self.args, "camera_intrinsics", self.camera_intrinsics)
         setattr(self.args, "camera_world_xyz_image_m", self.camera_world_xyz_image_m)
+        setattr(self.args, "camera_control_metadata", self.camera_control_metadata)
 
     def _show_depth_camera(self):
         return bool(
@@ -515,6 +601,14 @@ class SVLR:
                         video_display = gr.Image(label="Live Camera", streaming=True)
                         depth_display = None
                     run_vlm_button = gr.Button("Run VLM 🔍")
+                    perception_overlay_display = gr.Image(
+                        label="Last Perception Overlay (bbox / masks)",
+                        interactive=False,
+                    )
+                    perception_debug_display = gr.JSON(
+                        label="Perception Detections",
+                        value=[],
+                    )
                     vlm_output = gr.Textbox(
                         label="VLM Output", interactive=False, lines=3
                     )
@@ -537,10 +631,25 @@ class SVLR:
                 show_progress=True,
             )
 
+            # The visible Gradio button updates both text outputs and the image
+            # component, so bbox/mask overlays appear immediately after VLM.
+            # A hidden event preserves the original /process_vlm API used by
+            # RMBench's gradio_client driver, which expects only two outputs.
+            api_vlm_button = gr.Button(visible=False)
+            # Do not write perception overlays into the live streaming camera widget:
+            # Gradio's demo.load generator refreshes that widget continuously and can
+            # immediately overwrite click outputs. Use a dedicated static overlay widget.
             run_vlm_button.click(
+                fn=self.process_vlm_for_display_rgb,
+                inputs=None,
+                outputs=[vlm_output, env_objects, perception_overlay_display, perception_debug_display],
+                show_progress=True,
+            )
+            api_vlm_button.click(
                 fn=self.process_vlm,
                 inputs=None,
                 outputs=[vlm_output, env_objects],
+                api_name="process_vlm",
                 show_progress=True,
             )
             # timer = gr.Timer(0.5, True, True)
@@ -688,6 +797,12 @@ def parser_args():
         ),
     )
     parser.add_argument(
+        "--vlm_candidate_guidance_file",
+        type=str,
+        default="",
+        help="Optional text file with extra visual naming guidance for the VLM.",
+    )
+    parser.add_argument(
         "--disable_vlm_object_hints",
         action="store_true",
         help="Disable all VLM object-label hints even if a preset/file/list is provided.",
@@ -733,6 +848,296 @@ def parser_args():
         "--debug-rgbd-perception",
         action="store_true",
         help="Print detailed RGB-D object position estimation logs.",
+    )
+    parser.add_argument(
+        "--perception-overlay-debug-path",
+        type=str,
+        default=os.environ.get("SVLR_PERCEPTION_OVERLAY_DEBUG_PATH", "/tmp/svlr_last_perception_overlay.png"),
+        help="Where to save the latest perception overlay image for external inspection.",
+    )
+    parser.add_argument(
+        "--perception-input-debug-dir",
+        type=str,
+        default=os.environ.get("SVLR_PERCEPTION_INPUT_DEBUG_DIR", "/tmp/svlr_perception_inputs"),
+        help="Directory where the exact VLM and segmentation input images are saved.",
+    )
+    parser.add_argument(
+        "--segmentation-backend",
+        choices=[
+            "auto",
+            "default",
+            "langsam",
+            "grounded_sam2",
+            "qwen3_vl_sam2",
+            "qwen3_vl_sam3",
+            "qwen3_vl_bbox",
+            "qwen3_vl_bbox_sam2",
+            "qwen3_vl_bbox_sam3",
+            "sam3",
+            "sam3_scene",
+            "locateanything",
+            "locate_anything",
+            "locateanything_sam2",
+            "locate_anything_sam2",
+            "locateanything_sam3",
+            "locate_anything_sam3",
+        ],
+        default=os.environ.get("SVLR_SEGMENTATION_BACKEND", "auto"),
+        help=(
+            "Segmentation backend. 'auto' uses grounded_sam2 for RMBENCH and "
+            "langsam for other robot profiles. Use langsam to force original "
+            "SVLR behavior, qwen3_vl_sam2/sam3 for Qwen3-VL bbox grounding "
+            "followed by SAM masks, sam3 for the optional SAM3 worker, or "
+            "locateanything_sam2/sam3 for LocateAnything bbox grounding "
+            "followed by SAM masks."
+        ),
+    )
+    parser.add_argument(
+        "--grounded-sam2-repo-path",
+        type=str,
+        default=os.environ.get("SVLR_GROUNDED_SAM2_REPO"),
+        help="Path to a local clone of IDEA-Research/Grounded-SAM-2. Optional if installed on PYTHONPATH.",
+    )
+    parser.add_argument(
+        "--grounded-sam2-sam2-checkpoint",
+        type=str,
+        default=os.environ.get("SVLR_SAM2_CHECKPOINT"),
+        help="Path to SAM2/SAM2.1 checkpoint, e.g. checkpoints/sam2.1_hiera_large.pt.",
+    )
+    parser.add_argument(
+        "--grounded-sam2-sam2-config",
+        type=str,
+        default=os.environ.get("SVLR_SAM2_CONFIG", "configs/sam2.1/sam2.1_hiera_l.yaml"),
+        help="SAM2 config name/path used by build_sam2.",
+    )
+    parser.add_argument(
+        "--grounded-sam2-grounding-dino-config",
+        type=str,
+        default=os.environ.get("SVLR_GROUNDING_DINO_CONFIG"),
+        help="Path to GroundingDINO config, e.g. grounding_dino/groundingdino/config/GroundingDINO_SwinT_OGC.py.",
+    )
+    parser.add_argument(
+        "--grounded-sam2-grounding-dino-checkpoint",
+        type=str,
+        default=os.environ.get("SVLR_GROUNDING_DINO_CHECKPOINT"),
+        help="Path to GroundingDINO checkpoint, e.g. gdino_checkpoints/groundingdino_swint_ogc.pth.",
+    )
+    parser.add_argument(
+        "--grounded-sam2-box-threshold",
+        type=float,
+        default=float(os.environ.get("SVLR_GROUNDED_SAM2_BOX_THRESHOLD", "0.35")),
+        help="GroundingDINO box threshold for Grounded-SAM-2 backend.",
+    )
+    parser.add_argument(
+        "--grounded-sam2-text-threshold",
+        type=float,
+        default=float(os.environ.get("SVLR_GROUNDED_SAM2_TEXT_THRESHOLD", "0.25")),
+        help="GroundingDINO text threshold for Grounded-SAM-2 backend.",
+    )
+    parser.add_argument(
+        "--qwen3-vl-bbox-provider",
+        type=str,
+        default="ollama",
+        choices=["ollama"],
+        help="Provider for the Qwen3-VL bbox backend. Currently only Ollama HTTP is supported.",
+    )
+    parser.add_argument(
+        "--qwen3-vl-bbox-model",
+        type=str,
+        default="qwen3-vl",
+        help="Ollama model name for Qwen3-VL bbox grounding, for example qwen3-vl:8b if that is how it is installed.",
+    )
+    parser.add_argument(
+        "--qwen3-vl-bbox-ollama-url",
+        type=str,
+        default=os.environ.get("SVLR_QWEN3_VL_OLLAMA_URL", "http://127.0.0.1:11434"),
+        help="Base URL for the Ollama server used by the Qwen3-VL bbox backend.",
+    )
+    parser.add_argument(
+        "--qwen3-vl-bbox-timeout",
+        type=float,
+        default=float(os.environ.get("SVLR_QWEN3_VL_TIMEOUT", "120.0")),
+        help="HTTP timeout in seconds for Qwen3-VL bbox grounding calls.",
+    )
+    parser.add_argument(
+        "--qwen3-vl-bbox-temperature",
+        type=float,
+        default=0.0,
+        help="Sampling temperature for Qwen3-VL bbox grounding. Keep 0.0 for deterministic localization tests.",
+    )
+    parser.add_argument(
+        "--qwen3-vl-bbox-coordinate-mode",
+        type=str,
+        default="qwen_relative_1000",
+        choices=["qwen_relative_1000", "relative_1000", "relative", "pixel", "auto"],
+        help=(
+            "How to interpret Qwen3-VL bbox_2d coordinates. Qwen3-VL's grounding "
+            "format normally uses 0..1000 relative coordinates, so qwen_relative_1000 "
+            "is the safest default."
+        ),
+    )
+    parser.add_argument(
+        "--sam3-provider",
+        type=str,
+        default=os.environ.get("SVLR_SAM3_PROVIDER", "http"),
+        choices=["http", "local"],
+        help="SAM3 provider. Use http to keep SAM3 dependencies in the optional worker.",
+    )
+    parser.add_argument(
+        "--sam3-server-url",
+        type=str,
+        default=os.environ.get("SVLR_SAM3_SERVER_URL", "http://127.0.0.1:7868"),
+        help="Base URL for the optional SAM3 worker.",
+    )
+    parser.add_argument(
+        "--sam3-repo-path",
+        type=str,
+        default=os.environ.get("SVLR_SAM3_REPO_PATH", ""),
+        help="Path to a local facebookresearch/sam3 clone when --sam3-provider local is used.",
+    )
+    parser.add_argument(
+        "--sam3-score-threshold",
+        type=float,
+        default=float(os.environ.get("SVLR_SAM3_SCORE_THRESHOLD", "0.0")),
+        help="Minimum SAM3 detection score accepted by the SAM3 backend.",
+    )
+    parser.add_argument(
+        "--sam3-max-detections",
+        type=int,
+        default=int(os.environ.get("SVLR_SAM3_MAX_DETECTIONS", "20")),
+        help="Maximum detections kept per SAM3 text prompt.",
+    )
+    parser.add_argument(
+        "--sam3-timeout",
+        type=float,
+        default=float(os.environ.get("SVLR_SAM3_TIMEOUT", "120.0")),
+        help="HTTP timeout in seconds for SAM3 worker calls.",
+    )
+    parser.add_argument(
+        "--locateanything-provider",
+        type=str,
+        default=os.environ.get("SVLR_LOCATEANYTHING_PROVIDER", "http"),
+        choices=["http", "local"],
+        help="LocateAnything provider. Use http to isolate Transformers/model dependencies.",
+    )
+    parser.add_argument(
+        "--locateanything-server-url",
+        type=str,
+        default=os.environ.get("SVLR_LOCATEANYTHING_SERVER_URL", "http://127.0.0.1:7869"),
+        help="Base URL for the optional LocateAnything worker.",
+    )
+    parser.add_argument(
+        "--locateanything-model",
+        type=str,
+        default=os.environ.get("SVLR_LOCATEANYTHING_MODEL", "nvidia/LocateAnything-3B"),
+        help="Hugging Face model id/path for LocateAnything.",
+    )
+    parser.add_argument(
+        "--locateanything-generation-mode",
+        type=str,
+        default=os.environ.get("SVLR_LOCATEANYTHING_GENERATION_MODE", "hybrid"),
+        choices=["fast", "slow", "hybrid"],
+        help="LocateAnything generation mode passed to the optional local worker.",
+    )
+    parser.add_argument(
+        "--locateanything-temperature",
+        type=float,
+        default=float(os.environ.get("SVLR_LOCATEANYTHING_TEMPERATURE", "0.0")),
+        help="Sampling temperature for LocateAnything grounding.",
+    )
+    parser.add_argument(
+        "--locateanything-max-new-tokens",
+        type=int,
+        default=int(os.environ.get("SVLR_LOCATEANYTHING_MAX_NEW_TOKENS", "256")),
+        help="Maximum generated tokens for LocateAnything grounding.",
+    )
+    parser.add_argument(
+        "--locateanything-timeout",
+        type=float,
+        default=float(os.environ.get("SVLR_LOCATEANYTHING_TIMEOUT", "120.0")),
+        help="HTTP timeout in seconds for LocateAnything worker calls.",
+    )
+    parser.add_argument(
+        "--locateanything-mask-backend",
+        type=str,
+        default=os.environ.get("SVLR_LOCATEANYTHING_MASK_BACKEND", "sam2"),
+        choices=["none", "sam2", "sam3"],
+        help="Mask generator used after LocateAnything bbox grounding.",
+    )
+    parser.add_argument(
+        "--locateanything-max-boxes-per-reference",
+        type=int,
+        default=int(os.environ.get("SVLR_LOCATEANYTHING_MAX_BOXES_PER_REFERENCE", "3")),
+        help="Maximum LocateAnything boxes kept for each VLM reference before assignment.",
+    )
+    parser.add_argument(
+        "--enable-depth-mask-validation",
+        action="store_true",
+        help="Clean and validate candidate masks with aligned depth before assignment.",
+    )
+    parser.add_argument(
+        "--depth-mask-min-valid-ratio",
+        type=float,
+        default=0.03,
+        help="Minimum fraction of mask pixels with valid depth.",
+    )
+    parser.add_argument(
+        "--depth-mask-min-valid-pixels",
+        type=int,
+        default=12,
+        help="Minimum valid depth pixels required inside a mask.",
+    )
+    parser.add_argument(
+        "--depth-mask-outlier-threshold-m",
+        type=float,
+        default=0.035,
+        help="Depth distance from the mask median kept during depth cleanup.",
+    )
+    parser.add_argument(
+        "--depth-mask-max-depth-span-m",
+        type=float,
+        default=0.12,
+        help="Maximum raw 90th-10th percentile depth span accepted without cleanup.",
+    )
+    parser.add_argument(
+        "--depth-mask-min-clean-pixels",
+        type=int,
+        default=20,
+        help="Minimum pixels required after depth cleanup.",
+    )
+    parser.add_argument(
+        "--enable-scene-graph",
+        action="store_true",
+        help="Compute generic 3D spatial relations between detected entities.",
+    )
+    parser.add_argument(
+        "--scene-graph-near-distance-m",
+        type=float,
+        default=0.12,
+        help="Distance threshold for the generic 'near' relation.",
+    )
+    parser.add_argument(
+        "--scene-graph-vertical-threshold-m",
+        type=float,
+        default=0.04,
+        help="Z-axis threshold for above/below relations.",
+    )
+    parser.add_argument(
+        "--scene-graph-lateral-threshold-m",
+        type=float,
+        default=0.03,
+        help="X/Y-axis threshold for left/right/front/back relations.",
+    )
+    parser.add_argument(
+        "--scene-graph-max-relations-per-entity",
+        type=int,
+        default=6,
+        help="Maximum scene graph relations exposed per entity.",
+    )
+    parser.add_argument(
+        "--enable-edgetam-tracking",
+        action="store_true",
+        help="Enable the existing EdgeTAM tracker. Disabled by default so segmentation backend tests stay isolated.",
     )
 
     return parser.parse_args()

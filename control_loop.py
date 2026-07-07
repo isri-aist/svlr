@@ -1,5 +1,6 @@
 from src.llm import LLM
 from src.perception import Perception
+from src.perception_backends import resolve_segmentation_backend
 from src.vlm import VLM
 from src.prompt_generator import PromptGenerator
 from src.action import ActionManager
@@ -30,6 +31,7 @@ class ControlLoop:
         self.vlm_name = args.vlm_name
         self.vlm_provider = args.vlm_provider
         self.vlm_candidate_objects = self._resolve_vlm_candidate_objects(args)
+        self.vlm_candidate_guidance = self._resolve_vlm_candidate_guidance(args)
         if self.vlm_candidate_objects:
             print(
                 "VLM object hints enabled: "
@@ -43,6 +45,13 @@ class ControlLoop:
         self.node = node  # ROS node will be initialized in main.py
 
         robot_camera = RobotCamera(args, node=self.node)
+        requested_segmentation_backend = getattr(args, "segmentation_backend", "auto")
+        segmentation_backend = resolve_segmentation_backend(
+            requested_segmentation_backend,
+            self.robot_name,
+        )
+        if str(requested_segmentation_backend).strip().lower().replace("-", "_") in {"auto", "default"}:
+            print(f"Perception backend auto-selected: {segmentation_backend}")
 
         # Initialize perception
         self.perception = Perception(
@@ -51,6 +60,49 @@ class ControlLoop:
             vlm_provider=self.vlm_provider,
             debug_rgbd=getattr(args, "debug_rgbd_perception", False),
             vlm_candidate_objects=self.vlm_candidate_objects,
+            vlm_candidate_guidance=self.vlm_candidate_guidance,
+            segmentation_backend=segmentation_backend,
+            grounded_sam2_repo_path=getattr(args, "grounded_sam2_repo_path", None),
+            grounded_sam2_sam2_checkpoint=getattr(args, "grounded_sam2_sam2_checkpoint", None),
+            grounded_sam2_sam2_config=getattr(args, "grounded_sam2_sam2_config", "configs/sam2.1/sam2.1_hiera_l.yaml"),
+            grounded_sam2_grounding_dino_config=getattr(args, "grounded_sam2_grounding_dino_config", None),
+            grounded_sam2_grounding_dino_checkpoint=getattr(args, "grounded_sam2_grounding_dino_checkpoint", None),
+            grounded_sam2_box_threshold=getattr(args, "grounded_sam2_box_threshold", 0.35),
+            grounded_sam2_text_threshold=getattr(args, "grounded_sam2_text_threshold", 0.25),
+            qwen3_vl_bbox_provider=getattr(args, "qwen3_vl_bbox_provider", "ollama"),
+            qwen3_vl_bbox_model=getattr(args, "qwen3_vl_bbox_model", "qwen3-vl"),
+            qwen3_vl_bbox_ollama_url=getattr(args, "qwen3_vl_bbox_ollama_url", "http://127.0.0.1:11434"),
+            qwen3_vl_bbox_timeout=getattr(args, "qwen3_vl_bbox_timeout", 120.0),
+            qwen3_vl_bbox_temperature=getattr(args, "qwen3_vl_bbox_temperature", 0.0),
+            qwen3_vl_bbox_coordinate_mode=getattr(args, "qwen3_vl_bbox_coordinate_mode", "qwen_relative_1000"),
+            sam3_provider=getattr(args, "sam3_provider", "http"),
+            sam3_server_url=getattr(args, "sam3_server_url", "http://127.0.0.1:7868"),
+            sam3_repo_path=getattr(args, "sam3_repo_path", None),
+            sam3_score_threshold=getattr(args, "sam3_score_threshold", 0.0),
+            sam3_max_detections=getattr(args, "sam3_max_detections", 20),
+            sam3_timeout=getattr(args, "sam3_timeout", 120.0),
+            locateanything_provider=getattr(args, "locateanything_provider", "http"),
+            locateanything_server_url=getattr(args, "locateanything_server_url", "http://127.0.0.1:7869"),
+            locateanything_model=getattr(args, "locateanything_model", "nvidia/LocateAnything-3B"),
+            locateanything_generation_mode=getattr(args, "locateanything_generation_mode", "hybrid"),
+            locateanything_temperature=getattr(args, "locateanything_temperature", 0.0),
+            locateanything_max_new_tokens=getattr(args, "locateanything_max_new_tokens", 256),
+            locateanything_timeout=getattr(args, "locateanything_timeout", 120.0),
+            locateanything_mask_backend=getattr(args, "locateanything_mask_backend", "sam2"),
+            locateanything_max_boxes_per_reference=getattr(args, "locateanything_max_boxes_per_reference", 3),
+            enable_depth_mask_validation=getattr(args, "enable_depth_mask_validation", False),
+            depth_mask_min_valid_ratio=getattr(args, "depth_mask_min_valid_ratio", 0.03),
+            depth_mask_min_valid_pixels=getattr(args, "depth_mask_min_valid_pixels", 12),
+            depth_mask_outlier_threshold_m=getattr(args, "depth_mask_outlier_threshold_m", 0.035),
+            depth_mask_max_depth_span_m=getattr(args, "depth_mask_max_depth_span_m", 0.12),
+            depth_mask_min_clean_pixels=getattr(args, "depth_mask_min_clean_pixels", 20),
+            enable_scene_graph=getattr(args, "enable_scene_graph", False),
+            scene_graph_near_distance_m=getattr(args, "scene_graph_near_distance_m", 0.12),
+            scene_graph_vertical_threshold_m=getattr(args, "scene_graph_vertical_threshold_m", 0.04),
+            scene_graph_lateral_threshold_m=getattr(args, "scene_graph_lateral_threshold_m", 0.03),
+            scene_graph_max_relations_per_entity=getattr(args, "scene_graph_max_relations_per_entity", 6),
+            enable_edgetam_tracking=getattr(args, "enable_edgetam_tracking", False),
+            debug_input_image_dir=getattr(args, "perception_input_debug_dir", "/tmp/svlr_perception_inputs"),
         )
 
         # Initialize world memory shared by the prompt generator and action manager
@@ -106,9 +158,34 @@ class ControlLoop:
             resolved.append(name)
         return resolved
 
-    def perception_run(self, image, depth_image_m=None):
+    def _resolve_vlm_candidate_guidance(self, args):
+        if getattr(args, "disable_vlm_object_hints", False):
+            return ""
+
+        guidance_parts = []
+        preset = getattr(args, "vlm_object_preset", "none")
+        if preset == "auto":
+            preset = "rmbench" if getattr(args, "robot_name", "") == "RMBENCH" else "none"
+        if preset and preset != "none":
+            guidance = VLM.guidance_from_preset(preset)
+            if guidance:
+                guidance_parts.append(guidance)
+
+        guidance_file = getattr(args, "vlm_candidate_guidance_file", "")
+        if guidance_file:
+            from pathlib import Path
+
+            guidance_parts.append(Path(guidance_file).expanduser().read_text(encoding="utf-8").strip())
+
+        return "\n".join(part for part in guidance_parts if part)
+
+    def perception_run(self, image, depth_image_m=None, vlm_image=None):
         environment_description_list, vlm_raw_output, frame_with_masks_and_centers = (
-            self.perception.run(image, depth_image_m=depth_image_m)
+            self.perception.run(
+                image,
+                depth_image_m=depth_image_m,
+                vlm_image=vlm_image,
+            )
         )
         self.world_memory.update_from_observation(environment_description_list)
         return (

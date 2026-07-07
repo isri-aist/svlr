@@ -1,0 +1,6 @@
+"cube" means a small colored block-like object only. Do not label large rectangular cards, trays, baskets, supports, buttons, or switches as cube.
+Include the visible color before "cube" when it is obvious, for example "left red cube" or "right blue cube". Color is a descriptor; the object type remains "cube".
+"numbercard" means a flat rectangular numbered card or pad.
+"breadbasket" means a large rectangular tray or basket-like support.
+"red button" and "check_button" are buttons, not cubes.
+Do not output "playingcard" or "playingcards"; use "numbercard" or "breadbasket" depending on the visible object.

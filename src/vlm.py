@@ -7,31 +7,9 @@ from typing import Iterable, List, Optional
 import requests
 
 
-# RMBench labels exposed to the VLM.
-# Keep these broad and visual: the VLM should describe what it sees, not
-# simulator-internal actor names such as sapien-block1/sapien-block2.
-# Perception uses the VLM text directly as the LangSAM prompt. Keep labels
-# broad but allow spatial/color descriptors like "left red cube".
-RMBENCH_OBJECT_CANDIDATES = [
-    "plasticbox",
-    "breadbasket",
-    "cover",
-    "numbercard",
-    "red button",
-    "check_button",
-    "shelf",
-    "toycar",
-    "mouse",
-    "stapler",
-    "bell",
-    "box",
-    "lamp",
-    "switch",
-    "battery_slot_gauge",
-    "battery",
-    "cube",
-    "vis_box",
-]
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RMBENCH_OBJECTS_FILE = REPO_ROOT / "config" / "rmbench_vlm_objects.txt"
+RMBENCH_GUIDANCE_FILE = REPO_ROOT / "config" / "rmbench_vlm_guidance.txt"
 
 
 class VLM:
@@ -40,13 +18,15 @@ class VLM:
         vlm_name: str,
         image=None,
         candidate_objects: Optional[Iterable[str]] = None,
+        candidate_guidance: str = "",
     ):
 
         self.name = vlm_name
         self.raw_output = ""
         self.image = image
         self.candidate_objects = self._normalize_candidates(candidate_objects)
-        self.prompt = self._build_prompt(self.candidate_objects)
+        self.candidate_guidance = str(candidate_guidance or "").strip()
+        self.prompt = self._build_prompt(self.candidate_objects, self.candidate_guidance)
 
     @staticmethod
     def _normalize_candidates(candidate_objects: Optional[Iterable[str]]) -> List[str]:
@@ -69,10 +49,19 @@ class VLM:
         if normalized in {"", "none", "off", "false"}:
             return []
         if normalized == "rmbench":
-            return list(RMBENCH_OBJECT_CANDIDATES)
+            return cls.candidates_from_file(str(RMBENCH_OBJECTS_FILE))
         raise ValueError(
             f"Unknown VLM object preset '{preset}'. Supported presets: none, rmbench."
         )
+
+    @classmethod
+    def guidance_from_preset(cls, preset: str) -> str:
+        normalized = str(preset or "").strip().lower()
+        if normalized != "rmbench":
+            return ""
+        if not RMBENCH_GUIDANCE_FILE.exists():
+            return ""
+        return RMBENCH_GUIDANCE_FILE.read_text(encoding="utf-8").strip()
 
     @staticmethod
     def candidates_from_file(path: str) -> List[str]:
@@ -114,26 +103,20 @@ class VLM:
         return [item.strip() for item in raw_items if item.strip()]
 
     @staticmethod
-    def _build_prompt(candidate_objects: List[str]) -> str:
+    def _build_prompt(candidate_objects: List[str], candidate_guidance: str = "") -> str:
         candidate_block = ""
         if candidate_objects:
             candidate_lines = "\n".join(f"- {name}" for name in candidate_objects)
             candidate_block = f"""The scene can include none, one, or multiple visible objects from this vocabulary:
 {candidate_lines}
 
-Use these broad visual names when they match visible objects. Do not invent simulator-specific names such as sapien-block1, sapien-block2, actor IDs, or hidden object names. In this setup, any small colored block-like object should be called "cube".
-
-Important visual distinctions:
-- "cube" means a small colored block-like object only. Do not label large rectangular cards, trays, baskets, or supports as cube.
-- Include the visible color before "cube" when it is obvious, for example "left red cube" or "right blue cube". Color is allowed as a descriptor; the object type should still be "cube".
-- "numbercard" means a flat rectangular numbered card/pad.
-- "breadbasket" means a large rectangular tray/basket-like support.
-- "red button" and "check_button" are buttons, not cubes.
-- Do not output "playingcard" or "playingcards" for this RMBench scene; use "numbercard" or "breadbasket" depending on the visible object.
+Use these broad visual names when they match visible objects. Do not invent simulator-specific names, actor IDs, or hidden object names.
 
 If multiple instances of the same object type are visible, list each one separately with a simple spatial hint and color when visible, for example "left red cube", "right blue cube", "left breadbasket", "middle breadbasket", "right breadbasket".
 
 """
+        if candidate_guidance:
+            candidate_block += f"Additional visual naming guidance:\n{candidate_guidance}\n\n"
 
         return f"""You see an RGB image from a robot wrist camera.
 {candidate_block}Identify every distinct relevant physical object visible in the image.
@@ -145,7 +128,7 @@ Do not include background/table unless it is the only relevant visible thing.
 Do not include any explanatory text or formatting other than JSON.
 Respond only as a valid JSON array of strings, one string per entity.
 Example:
-["left breadbasket", "middle breadbasket", "right breadbasket", "left red cube", "right blue cube", "red button"]
+["breadbasket", "red cube", "red button"]
 """
 
     def run(self):

@@ -1,0 +1,12 @@
+# Install these in a separate Python 3.12+ environment, not in the main SVLR env.
+# Meta's README currently asks for PyTorch 2.7+ / CUDA 12.6+, with examples using
+# torch==2.10.0 and CUDA 12.8 wheels.
+fastapi
+uvicorn
+numpy
+Pillow
+requests
+# Then install SAM3 from the official repo:
+#   git clone https://github.com/facebookresearch/sam3.git
+#   cd sam3
+#   pip install -e .
