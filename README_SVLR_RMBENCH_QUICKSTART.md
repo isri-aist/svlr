@@ -44,6 +44,38 @@ cd ~/svlr-pr6
 git checkout svlr-rmbench-complete
 ```
 
+## Fast Setup
+
+On a fresh machine, install the two repositories on matching branches:
+
+```bash
+git clone https://github.com/Alecbossard/svlr.git ~/svlr-pr6
+git clone https://github.com/Alecbossard/RMBENCH.git ~/RMBench/RMBench
+
+cd ~/svlr-pr6
+git checkout svlr-rmbench-complete
+
+cd ~/RMBench/RMBench
+git checkout svlr-bridge-complete
+```
+
+Then set up SVLR from inside the Python/conda environment that will run SVLR:
+
+```bash
+cd ~/svlr-pr6
+conda activate SVLR
+bash scripts/setup_rmbench_bridge.sh
+```
+
+Set up RMBench:
+
+```bash
+cd ~/RMBench/RMBench
+bash script/setup_svlr_bridge.sh
+```
+
+After that, run terminal 1 and terminal 2 from [Run The Working Swap Blocks Setup](#run-the-working-swap-blocks-setup).
+
 ## Main Dependencies
 
 Install the usual dependencies for each project, then add the runtime pieces
@@ -66,8 +98,7 @@ RMBench needs:
 
 ## Grounded-SAM-2 Setup
 
-The default launcher expects Grounded-SAM-2 at `~/Documents/Grounded-SAM-2`.
-Override it with `SVLR_GROUNDED_SAM2_REPO` if needed.
+The setup script installs this automatically. Manual setup is:
 
 ```bash
 cd ~/Documents
@@ -119,27 +150,11 @@ Terminal 2, start RMBench:
 
 ```bash
 cd ~/RMBench/RMBench
-RMBENCH_SWAP_DEBUG_SUCCESS=1 pixi run -e svlr python script/eval_svlr.py \
-  --config policy/SVLR/deploy_policy.yml \
-  --overrides \
-  --task_name swap_blocks \
-  --task_config demo_clean_franka \
-  --policy_name SVLR \
-  --ckpt_setting svlr_swap_debug \
-  --seed 0 \
-  --instruction_type unseen \
-  --episode_num 1 \
-  --global_task "Swap the positions of the two blocks and after press the button." \
-  --sim_camera_key right_camera \
-  --sim_vlm_camera_shader_dir minimal \
-  --sim_save_debug_images true \
-  --sim_drive true \
-  --sim_home true \
-  --sim_arm right \
-  --sim_mirror_single_arm auto \
-  --sim_keep_alive_after_actions false \
-  --render_freq 1
+bash policy/SVLR/run_demo.sh
 ```
+
+The demo script expands to the full `pixi run -e svlr python script/eval_svlr.py`
+command with the working `swap_blocks` defaults.
 
 ## Important Environment Variables
 

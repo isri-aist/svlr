@@ -10,6 +10,8 @@
 <hr style="border: 2px solid gray;"></hr>
 
 ## Latest Updates
+- [2026-07-08] Added an RMBench bridge quickstart and setup script. See
+  [SVLR + RMBench Quickstart](README_SVLR_RMBENCH_QUICKSTART.md).
 - [2024-09-01] Initial release
 
 <hr style="border: 2px solid gray;"></hr>

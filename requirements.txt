@@ -22,3 +22,10 @@ opencv-python
 scikit-image
 requests
 gradio
+gradio-client
+fastapi
+uvicorn
+pydantic
+PyYAML
+huggingface-hub
+pytest
