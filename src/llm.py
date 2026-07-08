@@ -44,6 +44,11 @@ class LLM:
         self.set_model()
         self.parser = StrOutputParser()
 
+    def render_prompt(self, prompt: str) -> str:
+        if "{content}" in self.prompt_system:
+            return self.prompt_system.replace("{content}", prompt)
+        return self.prompt_system + "\n" + prompt
+
     def set_model(self):
         if self.provider == "OpenAI":
             if self.is_chat:
@@ -133,7 +138,7 @@ class LLM:
 
     def run(self, prompt: str):
         if self.llm_is_vlm or self.provider == "Ollama":
-            full_prompt = self.prompt_system.replace("{content}", prompt)
+            full_prompt = self.render_prompt(prompt)
             start = time.time()
             response = requests.post(
                 "http://localhost:11434/api/generate",

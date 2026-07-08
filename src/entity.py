@@ -66,14 +66,6 @@ class Entity:
             details.append(f"image_position: {self.image_position_hint}")
         if self.source_name and self.source_name not in {self.name, self.base_name}:
             details.append(f"vlm: {self.source_name}")
-        if self.scene_relations:
-            relation_text = ", ".join(
-                f"{rel.get('type')} {rel.get('target')}"
-                for rel in self.scene_relations[:3]
-                if rel.get("type") and rel.get("target")
-            )
-            if relation_text:
-                details.append(f"relations: {relation_text}")
         if not details:
             return self.name
         return f"{self.name} ({'; '.join(details)})"

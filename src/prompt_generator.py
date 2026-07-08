@@ -30,6 +30,7 @@ class PromptGenerator:
             environment_description_list
         )
         self.environment_prompt = f"Environment Description:\n{environment_description}"
+        self.scene_graph_prompt = self._scene_graph_to_prompt(environment_description_list)
         self.memory_prompt = self.world_memory.to_prompt(environment_description_list)
 
         memory_rules = (
@@ -38,16 +39,42 @@ class PromptGenerator:
             "- Robot action parameters must still use executable object names from the current scene.\n"
             "- If objects have instance names such as cube_1 or cube_2, use those exact names in the action parameters.\n"
             "- Do not output generic names such as cube when cube_1/cube_2 are listed.\n"
-            "- Do not output symbolic destinations such as initial position, previous position, current position, final position, or center yet.\n"
+            "- You may use a symbolic destination only when needed and only as '<object name> initial position', '<object name> previous position', '<object name> current position', or '<object name> final position'.\n"
+            "- Do not use symbolic positions as the object to pick; use the executable object name.\n"
             "- Do not output hidden/invisible objects as objects to pick or press.\n"
             "- Output the same robot action JSON format as before."
+        )
+
+        planning_rules = (
+            "Planning rules:\n"
+            "- Output only actions from the listed robot actions; never invent actions such as swap, exchange, move, put, or pick.\n"
+            "- Use action name pick_and_place exactly when the robot must move an object to a destination.\n"
+            "- Resolve user words such as block/item/object to the best matching visible object names from Environment Description.\n"
+            "- For multi-step plans, reason that each pick_and_place changes that object's current position for later actions in the same JSON array.\n"
+            "- To swap or exchange two movable objects, decompose it into pick_and_place actions.\n"
+            "- For swap/exchange, use Scene graph supported_by as each object's original location and a Scene graph free object as the temporary buffer.\n"
+            "- If supported_by/free facts exist, do not infer support or free space from weak relations such as near, left_of, right_of, above, or below.\n"
+            "- If no supported_by/free facts identify a safe temporary destination, output [] rather than guessing."
+        )
+
+        swap_example = (
+            "Example swap plan format only:\n"
+            "If object_1 supported_by surface_1, object_2 supported_by surface_2, and surface_3 free, output:\n"
+            "[\n"
+            '  {"action": "pick_and_place", "parameters": ["object_1", "surface_3"]},\n'
+            '  {"action": "pick_and_place", "parameters": ["object_2", "surface_1"]},\n'
+            '  {"action": "pick_and_place", "parameters": ["object_1", "surface_2"]}\n'
+            "]"
         )
 
         prompt = "\n\n".join(
             [
                 self.environment_prompt,
+                self.scene_graph_prompt,
                 self.memory_prompt,
                 memory_rules,
+                planning_rules,
+                swap_example,
                 self.robot_prompt,
                 self.user_command,
                 "Solution:",
@@ -67,6 +94,44 @@ class PromptGenerator:
             else:
                 lines.append(f"- {entity.name}")
         return "\n" + "\n".join(lines)
+
+    @staticmethod
+    def _scene_graph_to_prompt(environment_description_list: List[Entity]) -> str:
+        strong_lines = []
+        weak_lines = []
+        for entity in environment_description_list or []:
+            source_name = getattr(entity, "name", "")
+            if not source_name:
+                continue
+            for rel in getattr(entity, "scene_relations", []) or []:
+                rel_type = rel.get("type")
+                target = rel.get("target")
+                if not rel_type:
+                    continue
+                if rel_type == "free":
+                    strong_lines.append(f"- {source_name} free")
+                elif rel_type in {"supported_by", "supports"} and target:
+                    strong_lines.append(f"- {source_name} {rel_type} {target}")
+                elif target:
+                    weak_lines.append(f"- {source_name} {rel_type} {target}")
+
+        if not strong_lines and not weak_lines:
+            return "Scene graph:\nNone"
+
+        parts = ["Scene graph:"]
+        if strong_lines:
+            parts.append("Strong support/free facts:")
+            parts.extend(PromptGenerator._dedupe_lines(strong_lines))
+        if weak_lines:
+            parts.append(
+                "Weak spatial facts, not support/free evidence when strong facts exist:"
+            )
+            parts.extend(PromptGenerator._dedupe_lines(weak_lines))
+        return "\n".join(parts)
+
+    @staticmethod
+    def _dedupe_lines(lines):
+        return list(dict.fromkeys(lines))
 
     def robot_action_to_readable_format(self):
         actions = self.robot_info["actions"]

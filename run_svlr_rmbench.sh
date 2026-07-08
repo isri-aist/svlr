@@ -18,9 +18,9 @@ python main.py \
   --http_server 127.0.0.1 \
   --port 65500 \
   --llm_provider Ollama \
-  --llm_name qwen3.5:2b \
+  --llm_name qwen3.5:4b \
   --vlm_provider Ollama \
-  --vlm_name qwen3.5:9b \
+  --vlm_name qwen3-vl:8b \
   --vlm_object_preset rmbench \
   --disable-startup-init-pose \
   --segmentation-backend "${SVLR_SEGMENTATION_BACKEND:-grounded_sam2}" \
@@ -31,5 +31,8 @@ python main.py \
   --grounded-sam2-grounding-dino-checkpoint "${SVLR_GROUNDING_DINO_CHECKPOINT:-$GSAM2_REPO/gdino_checkpoints/groundingdino_swint_ogc.pth}" \
   --grounded-sam2-box-threshold "${SVLR_GROUNDED_SAM2_BOX_THRESHOLD:-0.25}" \
   --grounded-sam2-text-threshold "${SVLR_GROUNDED_SAM2_TEXT_THRESHOLD:-0.20}" \
+  --enable-scene-graph \
+  --scene-graph-near-distance-m "${SVLR_SCENE_GRAPH_NEAR_DISTANCE_M:-0.16}" \
+  --scene-graph-max-relations-per-entity "${SVLR_SCENE_GRAPH_MAX_RELATIONS_PER_ENTITY:-12}" \
   --debug-rgbd-perception \
   "$@"

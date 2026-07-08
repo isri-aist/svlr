@@ -206,7 +206,7 @@ class ControlLoop:
             is_chat=self.llm_is_chat,
             llm_is_vlm=self.llm_is_vlm,
         )
-        print(f"Generated Prompt:\n{self.llm.prompt_system.format(content=prompt)}")
+        print(f"Generated Prompt:\n{self.llm.render_prompt(prompt)}")
         llm_output = self.llm.run(prompt)
         # Reset the LLM model to free up GPU memory
         self.llm = None

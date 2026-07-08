@@ -78,6 +78,10 @@ class ActionManager:
         llm_output_action_list = parse_action_text(action_text=action_text)
         print(f"Actions found in the LLM Response:\n{llm_output_action_list}")
 
+        planning_entities = self._planning_entities_from_environment(
+            environment_description_list
+        )
+
         # Use sentence similarity to ensure that LLM output matches actions defined in robot_action.json and parameters defined by the VLM (environment_description_list)
         for llm_action in llm_output_action_list:
             parameters = []  # List of Entity objects corresponding to the parameters
@@ -94,7 +98,7 @@ class ActionManager:
                     # sentence similarity for legacy prompts.
                     p = self._match_entity_parameter(
                         llm_parameter,
-                        environment_description_list,
+                        list(planning_entities.values()),
                     )
                     parameters.append(p)
             else:
@@ -103,6 +107,25 @@ class ActionManager:
             print(f"Formatted Action: {action_name}, Parameters: {parameters}")
             action_list.append({"action": action_name, "param": parameters})
             self._remember_pending_action(action_name, parameters)
+            self._apply_planned_action_effect(
+                action_name,
+                parameters,
+                planning_entities,
+            )
+
+        if not action_list:
+            print("No executable robot actions in LLM response.")
+            self.robot_action_class.reset_actions()
+            return
+
+        plan_errors = self._validate_executable_plan(action_list)
+        if plan_errors:
+            print("Rejected impossible robot action plan:")
+            for error in plan_errors:
+                print(f"- {error}")
+            self.pending_memory_updates = []
+            self.robot_action_class.reset_actions()
+            return
 
         for executable_action in action_list:
             if executable_action["param"] is None:
@@ -113,6 +136,36 @@ class ActionManager:
             self.robot_action_class.add_actions(executable_action["action"], *param)
 
         self.robot_action_class.action_finished = False
+
+    def _validate_executable_plan(self, action_list: list[dict]) -> list[str]:
+        errors = []
+        for idx, executable_action in enumerate(action_list, start=1):
+            action_name = executable_action.get("action")
+            params = executable_action.get("param")
+            if action_name not in self.robot_actions_name:
+                errors.append(f"step {idx}: unknown action '{action_name}'")
+                continue
+
+            if action_name == "pick_and_place":
+                if not params or len(params) < 2:
+                    errors.append(f"step {idx}: pick_and_place requires two parameters")
+                    continue
+                pick_entity, destination_entity = params[0], params[1]
+                if pick_entity is None or destination_entity is None:
+                    errors.append(f"step {idx}: pick_and_place has an unresolved parameter")
+                    continue
+                if bool(getattr(pick_entity, "is_symbolic_position", False)):
+                    errors.append(f"step {idx}: cannot pick a symbolic position")
+                if getattr(pick_entity, "name", None) == getattr(destination_entity, "name", None):
+                    errors.append(f"step {idx}: cannot place an object onto itself")
+            elif action_name == "press":
+                if not params or params[0] is None:
+                    errors.append(f"step {idx}: press requires one resolved target")
+                elif bool(getattr(params[0], "is_symbolic_position", False)):
+                    errors.append(f"step {idx}: cannot press a symbolic position")
+            elif params is not None and any(param is None for param in params):
+                errors.append(f"step {idx}: action '{action_name}' has an unresolved parameter")
+        return errors
 
     def _remember_pending_action(self, action_name: str, parameters):
         if action_name == "pick_and_place" and parameters and len(parameters) >= 2:
@@ -166,6 +219,148 @@ class ActionManager:
             return [float(value) for value in list(position)[:3]]
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _copy_position(position):
+        if position is None:
+            return None
+        try:
+            return [float(value) for value in list(position)]
+        except (TypeError, ValueError):
+            return None
+
+    def _clone_entity_for_plan(
+        self,
+        entity: Entity,
+        *,
+        name_override: str | None = None,
+        position_override=None,
+        symbolic_position: dict | None = None,
+    ) -> Entity:
+        clone = Entity(
+            name_override or entity.name,
+            getattr(entity, "robot_camera", None),
+            base_name=getattr(entity, "base_name", None),
+            source_name=getattr(entity, "source_name", None),
+            segmentation_prompt=getattr(entity, "segmentation_prompt", None),
+            instance_index=getattr(entity, "instance_index", None),
+            instance_count=getattr(entity, "instance_count", None),
+            image_position_hint=getattr(entity, "image_position_hint", None),
+        )
+        clone.pixel_pos = getattr(entity, "pixel_pos", None)
+        clone.camera_frame_pos = self._copy_position(getattr(entity, "camera_frame_pos", None))
+        clone.robot_frame_pos = self._copy_position(
+            position_override
+            if position_override is not None
+            else getattr(entity, "robot_frame_pos", None)
+        )
+        clone.found = bool(getattr(entity, "found", True))
+        clone.tracked = bool(getattr(entity, "tracked", False))
+        clone.need_to_be_tracked = bool(getattr(entity, "need_to_be_tracked", False))
+        clone.bbox = getattr(entity, "bbox", None)
+        clone.mask = getattr(entity, "mask", None)
+        clone.distance_m = getattr(entity, "distance_m", None)
+        clone.distance_valid = bool(getattr(entity, "distance_valid", False))
+        clone.distance_sample_count = int(getattr(entity, "distance_sample_count", 0))
+        clone.distance_valid_ratio = float(getattr(entity, "distance_valid_ratio", 0.0))
+        clone.distance_source = getattr(entity, "distance_source", "invalid")
+        clone.distance_candidate_count = int(getattr(entity, "distance_candidate_count", 0))
+        clone.distance_raw_valid_count = int(getattr(entity, "distance_raw_valid_count", 0))
+        clone.distance_raw_median_m = getattr(entity, "distance_raw_median_m", None)
+        clone.distance_mask_pixel_count = int(getattr(entity, "distance_mask_pixel_count", 0))
+        clone.detection_score = getattr(entity, "detection_score", None)
+        clone.detection_label = getattr(entity, "detection_label", None)
+        clone.perception_backend = getattr(entity, "perception_backend", None)
+        clone.debug_metadata = dict(getattr(entity, "debug_metadata", {}) or {})
+        clone.world_xyz_stats = dict(getattr(entity, "world_xyz_stats", {}) or {})
+        clone.scene_relations = list(getattr(entity, "scene_relations", []) or [])
+        if symbolic_position is not None:
+            clone.debug_metadata["symbolic_position"] = dict(symbolic_position)
+            clone.is_symbolic_position = True
+        return clone
+
+    def _planning_entities_from_environment(
+        self,
+        environment_description_list: List[Entity],
+    ) -> dict[str, Entity]:
+        planning_entities = {}
+        for entity in environment_description_list or []:
+            name = getattr(entity, "name", "")
+            if entity is None or not name:
+                continue
+            planning_entities[str(name)] = self._clone_entity_for_plan(entity)
+        return planning_entities
+
+    def _planned_held_height(self, pick_entity: Entity, destination_entity: Entity) -> float:
+        height_fn = getattr(self.robot_action_class, "_entity_height_m", None)
+        if callable(height_fn):
+            try:
+                height = float(height_fn(pick_entity))
+                if height > 0.0:
+                    return height
+            except (TypeError, ValueError):
+                pass
+
+        pick_pos = self._position_from_entity(pick_entity)
+        destination_pos = self._position_from_entity(destination_entity)
+        if pick_pos is None or destination_pos is None:
+            return 0.0
+        try:
+            return max(0.0, float(pick_pos[2]) - float(destination_pos[2]))
+        except (TypeError, ValueError, IndexError):
+            return 0.0
+
+    def _planned_destination_position(
+        self,
+        pick_entity: Entity,
+        destination_entity: Entity,
+    ):
+        destination_pos = self._position_from_entity(destination_entity)
+        if destination_pos is None:
+            return self._position_from_entity(pick_entity)
+
+        planned_pos = list(destination_pos)
+        if (
+            len(planned_pos) >= 3
+            and not bool(getattr(destination_entity, "is_symbolic_position", False))
+        ):
+            planned_pos[2] += self._planned_held_height(
+                pick_entity,
+                destination_entity,
+            )
+        return planned_pos
+
+    def _apply_planned_action_effect(
+        self,
+        action_name: str,
+        parameters,
+        planning_entities: dict[str, Entity],
+    ):
+        if action_name != "pick_and_place" or not parameters or len(parameters) < 2:
+            return
+
+        pick_entity = parameters[0]
+        destination_entity = parameters[1]
+        if pick_entity is None or destination_entity is None:
+            return
+        if getattr(pick_entity, "name", None) not in planning_entities:
+            return
+
+        planned_pos = self._planned_destination_position(
+            pick_entity,
+            destination_entity,
+        )
+        updated = self._clone_entity_for_plan(
+            pick_entity,
+            position_override=planned_pos,
+        )
+        updated.scene_relations = [
+            {
+                "type": "planned_on_or_near",
+                "target": destination_entity.name,
+            }
+        ]
+        planning_entities[pick_entity.name] = updated
 
     def action_tracking(self, environment_description_list: List[Entity]):
         """Update current action_dict_list with the robot coordinates of the objects in the environment based on the latest perception results."""
@@ -242,6 +437,13 @@ class ActionManager:
             if target_norm == self._normalize_match_text(entity.name):
                 return entity
 
+        symbolic_entity = self._match_symbolic_position_parameter(
+            target_norm,
+            environment_description_list,
+        )
+        if symbolic_entity is not None:
+            return symbolic_entity
+
         # 2) Spatial disambiguation for LLM outputs such as "left cube".
         spatial_words = {"left", "right", "top", "bottom", "center", "middle"}
         requested_spatial = [word for word in spatial_words if word in target_norm.split()]
@@ -301,6 +503,104 @@ class ActionManager:
         matched_text = self.most_similar(target=llm_parameter, compare_list=compare_list)
         matched_index = compare_list.index(matched_text)
         return environment_description_list[matched_index]
+
+    def _match_symbolic_position_parameter(
+        self,
+        target_norm: str,
+        environment_description_list: List[Entity],
+    ) -> Optional[Entity]:
+        for symbol in ("initial", "previous", "current", "final"):
+            object_text = self._extract_symbolic_position_object(target_norm, symbol)
+            if not object_text:
+                continue
+
+            base_entity = self._find_entity_by_normalized_text(
+                object_text,
+                environment_description_list,
+            )
+            if base_entity is None:
+                continue
+
+            position = self._position_for_symbol(base_entity, symbol)
+            if position is None:
+                continue
+
+            return self._clone_entity_for_plan(
+                base_entity,
+                name_override=f"{base_entity.name} {symbol} position",
+                position_override=position,
+                symbolic_position={
+                    "object": base_entity.name,
+                    "symbol": symbol,
+                },
+            )
+        return None
+
+    @staticmethod
+    def _extract_symbolic_position_object(target_norm: str, symbol: str) -> str | None:
+        suffixes = [
+            f" {symbol} position",
+            f" {symbol} pose",
+            f" {symbol} location",
+        ]
+        for suffix in suffixes:
+            if target_norm.endswith(suffix):
+                object_text = target_norm[: -len(suffix)].strip()
+                return object_text or None
+
+        prefixes = [
+            f"{symbol} position of ",
+            f"{symbol} pose of ",
+            f"{symbol} location of ",
+        ]
+        for prefix in prefixes:
+            if target_norm.startswith(prefix):
+                object_text = target_norm[len(prefix):].strip()
+                return object_text or None
+        return None
+
+    def _find_entity_by_normalized_text(
+        self,
+        object_text: str,
+        environment_description_list: List[Entity],
+    ) -> Optional[Entity]:
+        object_norm = self._normalize_match_text(object_text)
+        if not object_norm:
+            return None
+
+        for entity in environment_description_list:
+            if object_norm == self._normalize_match_text(getattr(entity, "name", "")):
+                return entity
+
+        candidates = []
+        for entity in environment_description_list:
+            names_to_check = [
+                getattr(entity, "name", ""),
+                getattr(entity, "base_name", ""),
+                getattr(entity, "source_name", ""),
+            ]
+            if any(
+                self._normalize_match_text(name) == object_norm
+                for name in names_to_check
+                if name
+            ):
+                candidates.append(entity)
+        if len(candidates) == 1:
+            return candidates[0]
+        return None
+
+    def _position_for_symbol(self, entity: Entity, symbol: str):
+        if symbol == "current":
+            return self._position_from_entity(entity)
+
+        record = self.world_memory.objects.get(getattr(entity, "name", ""))
+        if record is None:
+            return None
+        return {
+            "initial": record.initial_position_robot,
+            "previous": record.previous_position_robot,
+            "final": record.final_position_robot,
+        }.get(symbol)
 
     def most_similar(self, target: str, compare_list: list, embedded_compare_list=None):
         if not compare_list:
