@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10-blue?style=for-the-badge)](https://www.python.org)
 [![License](https://img.shields.io/github/license/TRI-ML/prismatic-vlms?style=for-the-badge)](LICENSE)
 
-[**Installation**](#installation) | [**Getting Started**](#getting-started) | [**How to add a new robot and new actions**](#how-to-add-a-new-robot-and-new-actions) | [**How to add new AI models**](#how-to-add-new-ai-models) | [**Project Website**](https://scalable-visual-language-robotics.github.io/) | [**Citation**](#citation)
+[**Installation**](#installation) | [**Getting Started**](#getting-started) | [**SVLR + RMBench Quickstart**](README_SVLR_RMBENCH_QUICKSTART.md) | [**How to add a new robot and new actions**](#how-to-add-a-new-robot-and-new-actions) | [**How to add new AI models**](#how-to-add-new-ai-models) | [**Project Website**](https://scalable-visual-language-robotics.github.io/) | [**Citation**](#citation)
 
 
 <hr style="border: 2px solid gray;"></hr>

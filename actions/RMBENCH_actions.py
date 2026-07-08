@@ -297,12 +297,6 @@ class RMBENCHActions(RobotActions):
                 "tracking": False,
             },
             {
-                "function": "go_press_contact",
-                "params": [button_entity],
-                "entity": button_entity,
-                "tracking": False,
-            },
-            {
                 "function": "go_press_high",
                 "params": [button_entity],
                 "entity": button_entity,
