@@ -329,7 +329,38 @@ class SVLR:
         perception = getattr(getattr(self, "controller", None), "perception", None)
         if perception is None:
             return []
-        return list(getattr(perception, "debug_records", []) or [])
+        return [
+            self._compact_perception_debug_record(record)
+            for record in list(getattr(perception, "debug_records", []) or [])
+        ]
+
+    @staticmethod
+    def _round_sequence(values, digits=3):
+        if values is None:
+            return None
+        return [round(float(value), digits) for value in values]
+
+    @classmethod
+    def _compact_perception_debug_record(cls, record):
+        bbox = record.get("bbox")
+        if bbox is not None:
+            bbox = [round(float(value), 1) for value in bbox]
+
+        score = record.get("score")
+        distance_m = record.get("distance_m")
+        return {
+            "name": record.get("name"),
+            "backend": record.get("backend"),
+            "prompt": record.get("prompt"),
+            "label": record.get("label"),
+            "score": round(float(score), 3) if score is not None else None,
+            "bbox": bbox,
+            "pixel": record.get("pixel"),
+            "distance_m": round(float(distance_m), 4) if distance_m is not None else None,
+            "distance_valid": record.get("distance_valid"),
+            "robot_xyz": cls._round_sequence(record.get("robot_xyz"), digits=4),
+            "mask_pixels": record.get("mask_pixels"),
+        }
 
     def _process_vlm_core(self):
         self.perception_pipeline_is_running = True
@@ -667,6 +698,13 @@ class SVLR:
         self.robot_controller.control()
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return bool(default)
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def parser_args():
     # Parse arguments
     parser = argparse.ArgumentParser(description="Run the SVLR control loop")
@@ -860,6 +898,17 @@ def parser_args():
         type=str,
         default=os.environ.get("SVLR_PERCEPTION_INPUT_DEBUG_DIR", "/tmp/svlr_perception_inputs"),
         help="Directory where the exact VLM and segmentation input images are saved.",
+    )
+    parser.add_argument(
+        "--segmentation-use-vlm-image",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_SEGMENTATION_USE_VLM_IMAGE", False),
+        help=(
+            "Use the same RGB image sent to the VLM as the segmentation input. "
+            "This is useful when RMBench has a cleaner VLM render than the "
+            "default RGB-D render; keep it off for real-robot runs unless the "
+            "two camera images are known to share the same geometry."
+        ),
     )
     parser.add_argument(
         "--segmentation-backend",

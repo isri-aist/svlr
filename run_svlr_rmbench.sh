@@ -8,6 +8,9 @@ export SVLR_DISABLE_EDGETAM_TRACKING="${SVLR_DISABLE_EDGETAM_TRACKING:-1}"
 
 # Base RMBench perception path:
 # RGB -> Grounded-SAM-2 bbox/mask -> RGB-D/world_xyz -> SVLR action.
+# RMBench can provide a cleaner RGB render for VLM than the default RGB-D path;
+# keep Grounded-SAM-2 on that same image unless explicitly disabled.
+export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
 GSAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$HOME/Documents/Grounded-SAM-2}"
 
 python main.py \

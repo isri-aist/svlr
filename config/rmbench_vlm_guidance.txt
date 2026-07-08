@@ -1,6 +1,4 @@
-"cube" means a small colored block-like object only. Do not label large rectangular cards, trays, baskets, supports, buttons, or switches as cube.
-Include the visible color before "cube" when it is obvious, for example "left red cube" or "right blue cube". Color is a descriptor; the object type remains "cube".
-"numbercard" means a flat rectangular numbered card or pad.
-"breadbasket" means a large rectangular tray or basket-like support.
-"red button" and "check_button" are buttons, not cubes.
-Do not output "playingcard" or "playingcards"; use "numbercard" or "breadbasket" depending on the visible object.
+cube: small colored block; one '<color> cube' per visible cube; plain cube only if color unknown.
+breadbasket: tan shallow rimmed tray/support, empty or holding objects; not plasticbox/numbercard.
+plasticbox: clear/deep container; numbercard: printed flat card/pad.
+red button: red round push-button; check_button: check/confirm button only; square blocks=cubes; no color prefixes.

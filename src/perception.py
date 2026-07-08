@@ -120,6 +120,7 @@ class Perception:
         scene_graph_lateral_threshold_m: float = 0.03,
         scene_graph_max_relations_per_entity: int = 6,
         enable_edgetam_tracking: bool = False,
+        segmentation_use_vlm_image: bool = False,
         debug_input_image_dir: str | None = "/tmp/svlr_perception_inputs",
     ):
         self.robot_camera = robot_camera
@@ -193,10 +194,12 @@ class Perception:
             )
         )
         self.debug_records: list[dict] = []
+        self.segmentation_use_vlm_image = bool(segmentation_use_vlm_image)
         self.debug_input_image_dir = str(debug_input_image_dir or "").strip()
         self._debug_input_image_counter = 0
 
         self.image = None
+        self.segmentation_image = None
         self.depth_image_m = None
         self.frame_with_masks_and_centers = None
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -257,6 +260,21 @@ class Perception:
             )
         except Exception as exc:
             print(f"[perception debug] failed to save input images: {exc}")
+
+    def _select_segmentation_image(self, vlm_image_pil: Image.Image) -> Image.Image:
+        if not self.segmentation_use_vlm_image:
+            return self.image
+
+        segmentation_image = vlm_image_pil.convert("RGB").copy()
+        if self.image is not None and segmentation_image.size != self.image.size:
+            resample = getattr(Image, "Resampling", Image).BILINEAR
+            print(
+                "[perception] VLM image size differs from RGB-D image; "
+                f"resizing segmentation input {segmentation_image.size} -> {self.image.size}"
+            )
+            segmentation_image = segmentation_image.resize(self.image.size, resample)
+        print("[perception] using VLM image as segmentation input")
+        return segmentation_image
 
     # ------------------------------------------------------------------
     # Tracking compatibility
@@ -1010,13 +1028,14 @@ class Perception:
             emitted_names=set(),
         )
 
-    def segmentation(self):
+    def segmentation(self, image_pil: Image.Image | None = None):
         backend = self._get_segmentation_backend()
         print(f"Run Image Segmentation model {backend.name}")
 
-        image_pil = self.image.convert("RGB").copy()
+        source_image = image_pil if image_pil is not None else self.image
+        image_pil = source_image.convert("RGB").copy()
         image_np = np.array(image_pil)
-        orig_w, orig_h = self.image.size
+        orig_w, orig_h = image_pil.size
 
         if self.segmentation_backend == "langsam":
             self._segment_langsam_compatible(backend, image_pil, image_np, orig_w, orig_h)
@@ -1036,9 +1055,14 @@ class Perception:
     def segment_one_entity(self, entity_name: str):
         print(f"Run Image Segmentation model {self.seg_model_name} for entity '{entity_name}'")
         backend = self._get_segmentation_backend()
-        image_pil = self.image.convert("RGB").copy()
+        image_source = (
+            self.segmentation_image
+            if self.segmentation_use_vlm_image and self.segmentation_image is not None
+            else self.image
+        )
+        image_pil = image_source.convert("RGB").copy()
         image_np = np.array(image_pil)
-        orig_w, orig_h = self.image.size
+        orig_w, orig_h = image_pil.size
 
         entity = Entity(entity_name, self.robot_camera)
         ref = self.reference_parser.parse(entity)
@@ -1121,7 +1145,8 @@ class Perception:
 
         vlm_source = vlm_image if vlm_image is not None else image
         vlm_pil = Image.fromarray(cv.cvtColor(vlm_source, cv.COLOR_BGR2RGB))
-        self._save_input_debug_images(vlm_pil, self.image)
+        self.segmentation_image = self._select_segmentation_image(vlm_pil)
+        self._save_input_debug_images(vlm_pil, self.segmentation_image)
         buffered = BytesIO()
         vlm_pil.save(buffered, format="JPEG")
         ollama_image = base64.b64encode(buffered.getvalue()).decode("utf-8")
@@ -1141,7 +1166,7 @@ class Perception:
         ]
 
         print("Starting Segmentation")
-        self.segmentation()
+        self.segmentation(self.segmentation_image)
 
         self.update_object_distances(depth_image_m)
         self._update_scene_graph()

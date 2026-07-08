@@ -11,6 +11,39 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RMBENCH_OBJECTS_FILE = REPO_ROOT / "config" / "rmbench_vlm_objects.txt"
 RMBENCH_GUIDANCE_FILE = REPO_ROOT / "config" / "rmbench_vlm_guidance.txt"
 
+SPATIAL_DESCRIPTOR_TOKENS = {
+    "left",
+    "middle",
+    "right",
+    "center",
+    "centre",
+    "top",
+    "upper",
+    "bottom",
+    "lower",
+    "front",
+    "back",
+}
+
+COLOR_DESCRIPTOR_TOKENS = {
+    "red",
+    "blue",
+    "green",
+    "yellow",
+    "purple",
+    "orange",
+    "black",
+    "white",
+    "gray",
+    "grey",
+    "brown",
+    "pink",
+    "cyan",
+    "magenta",
+}
+
+COLORABLE_ALLOWED_LABELS = {"cube"}
+
 
 class VLM:
     def __init__(
@@ -23,6 +56,7 @@ class VLM:
 
         self.name = vlm_name
         self.raw_output = ""
+        self.raw_model_output = ""
         self.image = image
         self.candidate_objects = self._normalize_candidates(candidate_objects)
         self.candidate_guidance = str(candidate_guidance or "").strip()
@@ -104,32 +138,88 @@ class VLM:
 
     @staticmethod
     def _build_prompt(candidate_objects: List[str], candidate_guidance: str = "") -> str:
-        candidate_block = ""
-        if candidate_objects:
-            candidate_lines = "\n".join(f"- {name}" for name in candidate_objects)
-            candidate_block = f"""The scene can include none, one, or multiple visible objects from this vocabulary:
-{candidate_lines}
+        allowed_labels = ", ".join(candidate_objects)
+        allowed_line = (
+            f"Allowed labels: {allowed_labels}.\n\n"
+            if allowed_labels
+            else ""
+        )
+        naming_rule = (
+            "- Use only allowed labels. Colored blocks: '<color> cube'; plain cube only if color unknown."
+            if allowed_labels
+            else "- Use concise visual object names; add obvious colors when useful."
+        )
+        guidance_block = f"{candidate_guidance}\n" if candidate_guidance else ""
+        return f"""Robot vision parser. List visible tabletop objects only.
 
-Use these broad visual names when they match visible objects. Do not invent simulator-specific names, actor IDs, or hidden object names.
-
-If multiple instances of the same object type are visible, list each one separately with a simple spatial hint and color when visible, for example "left red cube", "right blue cube", "left breadbasket", "middle breadbasket", "right breadbasket".
-
+{allowed_line}{guidance_block}Rules:
+{naming_rule}
+- One string per visible instance; repeat duplicates.
+- Include supports/containers too; do not stop after small objects.
+- Valid one-line JSON only: double-quoted strings, never object/dict/key:value.
+- Example format only: ["blue cube", "blue cube", "mouse"].
+- No markdown, <think>, repeated array, or extra text.
+- No spatial words: left/middle/right/front/back/top/bottom.
+- Ignore background/table/robot/hidden.
+- Entire reply must start with [ and end with ].
 """
-        if candidate_guidance:
-            candidate_block += f"Additional visual naming guidance:\n{candidate_guidance}\n\n"
 
-        return f"""You see an RGB image from a robot wrist camera.
-{candidate_block}Identify every distinct relevant physical object visible in the image.
-List each visible object individually. If multiple similar or identical objects appear, list each one as a separate entry.
-Prefer simple broad names from the vocabulary over very specific simulator names.
-Do not group or merge objects under one description.
-Be concise but descriptive.
-Do not include background/table unless it is the only relevant visible thing.
-Do not include any explanatory text or formatting other than JSON.
-Respond only as a valid JSON array of strings, one string per entity.
-Example:
-["breadbasket", "red cube", "red button"]
-"""
+    @staticmethod
+    def _normalize_label_for_match(name: str) -> str:
+        text = str(name or "").lower().replace("_", " ")
+        text = re.sub(r"[^a-z0-9 ]+", " ", text)
+        return re.sub(r"\s+", " ", text).strip()
+
+    def _canonicalize_to_allowed_label(self, name: str) -> str:
+        if not self.candidate_objects:
+            return name
+
+        norm_name = self._normalize_label_for_match(name)
+        if not norm_name:
+            return name
+
+        allowed = [
+            (self._normalize_label_for_match(label), label)
+            for label in self.candidate_objects
+        ]
+        allowed = [(norm, label) for norm, label in allowed if norm]
+        exact = {norm: label for norm, label in allowed}
+        if norm_name in exact:
+            return exact[norm_name]
+
+        colorable = {
+            self._normalize_label_for_match(label)
+            for label in COLORABLE_ALLOWED_LABELS
+        }
+        for allowed_norm, allowed_label in sorted(allowed, key=lambda item: len(item[0]), reverse=True):
+            if allowed_norm in colorable:
+                continue
+            if not norm_name.endswith(f" {allowed_norm}"):
+                continue
+            prefix = norm_name[: -len(allowed_norm)].strip()
+            if prefix and all(token in COLOR_DESCRIPTOR_TOKENS for token in prefix.split()):
+                return allowed_label
+        return name
+
+    @staticmethod
+    def _remove_spatial_descriptors(name: str) -> str:
+        tokens = re.split(r"\s+", str(name or "").strip())
+        kept = [
+            token
+            for token in tokens
+            if token.strip().lower().strip(".,:;()[]{}") not in SPATIAL_DESCRIPTOR_TOKENS
+        ]
+        cleaned = " ".join(kept).strip()
+        return cleaned or str(name or "").strip()
+
+    def _sanitize_parsed_items(self, items: Iterable[str]) -> List[str]:
+        cleaned = []
+        for item in items:
+            name = self._remove_spatial_descriptors(str(item).strip())
+            name = self._canonicalize_to_allowed_label(name)
+            if name:
+                cleaned.append(name)
+        return cleaned
 
     def run(self):
         # single-round single-image conversation
@@ -224,7 +314,7 @@ Example:
                     for t in text_list
                     if isinstance(t, (str, int, float))
                 ]
-                return [t for t in text_list if t]
+                return self._sanitize_parsed_items(t for t in text_list if t)
             else:
                 raise ValueError("Parsed JSON is not a list.")
 
@@ -232,10 +322,15 @@ Example:
             # Fallback: Try to recover if brackets or quotes are missing
             items = re.findall(r'"(.*?)"|\'(.*?)\'', self.raw_output)
             text_list = [a or b for a, b in items]
-            return [t.strip() for t in text_list if t.strip()]
+            return self._sanitize_parsed_items(t.strip() for t in text_list if t.strip())
 
     def run_and_parse(self):
         self.raw_output = self.run()
+        self.raw_model_output = self.raw_output
         parsed_output = self.parse_vlm_output()
+        sanitized_output = json.dumps(parsed_output, ensure_ascii=True)
+        if sanitized_output != self.raw_output:
+            print(f"VLM Sanitized Output = {sanitized_output}")
+            self.raw_output = sanitized_output
         print(f"VLM Parsed Output = {parsed_output}")
         return parsed_output

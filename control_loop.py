@@ -102,6 +102,7 @@ class ControlLoop:
             scene_graph_lateral_threshold_m=getattr(args, "scene_graph_lateral_threshold_m", 0.03),
             scene_graph_max_relations_per_entity=getattr(args, "scene_graph_max_relations_per_entity", 6),
             enable_edgetam_tracking=getattr(args, "enable_edgetam_tracking", False),
+            segmentation_use_vlm_image=getattr(args, "segmentation_use_vlm_image", False),
             debug_input_image_dir=getattr(args, "perception_input_debug_dir", "/tmp/svlr_perception_inputs"),
         )
 
