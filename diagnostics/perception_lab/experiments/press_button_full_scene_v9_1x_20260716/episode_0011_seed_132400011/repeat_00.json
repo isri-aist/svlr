@@ -1,0 +1,23 @@
+{
+  "episode": "episode_0011_seed_132400011",
+  "repeat": 0,
+  "model": "qwen3.5:27b",
+  "initial_inventory": [
+    "left numbercard 6",
+    "right numbercard 1",
+    "left red button",
+    "middle red button",
+    "right red button"
+  ],
+  "candidate_count": 5,
+  "labels": [
+    "red button",
+    "numbercard 6",
+    "red button",
+    "red button",
+    "numbercard 1"
+  ],
+  "valid": true,
+  "elapsed_seconds": 18.73519584699534,
+  "raw": "{\n  \"objects\": [\n    \"red button\",\n    \"numbercard 6\",\n    \"red button\",\n    \"red button\",\n    \"numbercard 1\"\n  ]\n}"
+}

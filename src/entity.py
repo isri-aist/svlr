@@ -1,4 +1,9 @@
+import re
+
 from tools.robot_tool import RobotCamera
+
+
+ObservedAttributeValue = int | float | str | bool
 
 
 class Entity:
@@ -12,6 +17,7 @@ class Entity:
         instance_index: int | None = None,
         instance_count: int | None = None,
         image_position_hint: str | None = None,
+        observed_attributes: dict[str, ObservedAttributeValue] | None = None,
     ):
         # ``name`` is the executable object identifier used by the LLM/action layer.
         # It must be unique when several identical instances are visible, e.g. cube_1.
@@ -25,6 +31,7 @@ class Entity:
         self.instance_index = instance_index
         self.instance_count = instance_count
         self.image_position_hint = image_position_hint
+        self._observed_attributes = dict(observed_attributes or {})
 
         self.pixel_pos = None  # (x, y) in image coordinates
         self.camera_frame_pos = None  # (x, y, z) in camera coordinates
@@ -51,6 +58,44 @@ class Entity:
         self.debug_metadata = {}
         self.world_xyz_stats = None
         self.scene_relations = []
+
+    @property
+    def observed_attributes(self) -> dict[str, ObservedAttributeValue]:
+        """Return structured attributes derived from the final observed identity.
+
+        Perception may refine ``base_name`` and ``source_name`` after constructing
+        an Entity. Deriving lazily keeps that existing flow unchanged while
+        ensuring instance suffixes such as ``numbercard_5_2`` are never mistaken
+        for the card's printed value.
+        """
+        if "numeric_value" not in self._observed_attributes:
+            numeric_value = self._numbercard_numeric_value()
+            if numeric_value is not None:
+                self._observed_attributes["numeric_value"] = numeric_value
+        return self._observed_attributes
+
+    @observed_attributes.setter
+    def observed_attributes(
+        self,
+        value: dict[str, ObservedAttributeValue] | None,
+    ):
+        self._observed_attributes = dict(value or {})
+
+    def _numbercard_numeric_value(self) -> int | None:
+        normalized_base_name = re.sub(
+            r"[_-]+", " ", str(self.base_name or "").strip().lower()
+        )
+        normalized_base_name = " ".join(normalized_base_name.split())
+        if normalized_base_name != "numbercard":
+            return None
+
+        normalized_source_name = re.sub(
+            r"[_-]+", " ", str(self.source_name or "").strip().lower()
+        )
+        match = re.search(r"\bnumbercard\s+(\d+)\b", normalized_source_name)
+        if match is not None:
+            return int(match.group(1))
+        return None
 
     @property
     def identity_key(self) -> str:
@@ -151,6 +196,19 @@ class Entity:
                         if stats is not None:
                             self.world_xyz_stats = stats
                             self.debug_metadata["world_xyz_stats"] = stats
+                            grasp_point = stats.get("asymmetric_grasp_point_m")
+                            try:
+                                grasp_point = [
+                                    float(value) for value in grasp_point[:3]
+                                ]
+                            except (TypeError, ValueError):
+                                grasp_point = None
+                            if grasp_point is not None and len(grasp_point) == 3:
+                                self.camera_frame_pos = list(grasp_point)
+                                self.robot_frame_pos[:3] = grasp_point
+                                self.debug_metadata["action_point_source"] = (
+                                    "asymmetric_narrow_section"
+                                )
                 else:
                     projection_depth_m = self.distance_m if self.distance_valid else None
                     self.camera_frame_pos = self.robot_camera.pixel_to_camera_coordinates(

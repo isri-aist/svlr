@@ -1,4 +1,11 @@
-cube: small colored block; one '<color> cube' per visible cube; plain cube only if color unknown.
-breadbasket: tan shallow rimmed tray/support, empty or holding objects; not plasticbox/numbercard.
-plasticbox: clear/deep container; numbercard: printed flat card/pad.
-red button: red round push-button; check_button: check/confirm button only; square blocks=cubes; no color prefixes.
+cube: small raised solid colored block with four straight edges/corners and a visible top/side/shadow; it may look like a square or a diamond when rotated; use '<color> cube'.
+pad: larger thin flat colored square support; use '<color> pad'.
+mat: thin flat colored support; use '<color> mat'.
+Flat one-face squares are pads/mats, never cubes. Round controls are buttons, never cubes.
+breadbasket: tan shallow rimmed tray/support; not plasticbox/numbercard/pad/mat.
+cover: large tan/brown hollow rimmed lid, sometimes handled; never small cube/breadbasket/pad/mat.
+numbercard: tan card with black printed digit; name left numbercard <digit> or right numbercard <digit> by x-order; never breadbasket/pad/mat.
+red button: red round push-button mounted on a base; never long/rectangular/cube. stapler: long freestanding desk tool with rectangular top arm and base, often red; repeat every instance. check_button: check/confirm button only.
+battery: narrow upright blue rounded cylinder/body on the right edge of a pale-gray plate; list each as battery; never cube/pad/mat.
+battery_slot_gauge: one vertically aligned dark-gray assembly: upper square dial/red needle plus lower three-slot holder; list once; never pad/mat/button.
+A small solid colored square or rotated diamond resting in/overlapping a wider support is a cube; list both cube and support.

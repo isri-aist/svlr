@@ -155,12 +155,22 @@ class RobotActions:
         """
         Returns the current action to be executed.
         """
+        if (
+            self.all_actions_finished
+            or self.current_action_step >= len(self.robot_actions)
+        ):
+            return None
         return self.robot_actions[self.current_action_step]
 
     def current_low_level_action(self):
         """
         Returns the current low level action to be executed.
         """
+        if (
+            self.all_actions_finished
+            or self.current_action_step >= len(self.low_level_actions)
+        ):
+            return None
         return self.low_level_actions[self.current_action_step]
 
     def get_readable_actions(self):

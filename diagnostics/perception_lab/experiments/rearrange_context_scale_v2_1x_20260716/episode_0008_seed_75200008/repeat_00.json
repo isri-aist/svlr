@@ -1,0 +1,16 @@
+{
+  "episode": "episode_0008_seed_75200008",
+  "repeat": 0,
+  "grounding_prompt": "red button. blue pad. pad. red cube. cube",
+  "candidate_count": 5,
+  "labels": [
+    "red button",
+    "blue cube",
+    "red cube",
+    "red cube",
+    "blue cube"
+  ],
+  "valid": true,
+  "elapsed_seconds": 17.010851086000912,
+  "raw": "{\n  \"objects\": [\n    \"red button\",\n    \"blue cube\",\n    \"red cube\",\n    \"red cube\",\n    \"blue cube\"\n  ]\n}"
+}

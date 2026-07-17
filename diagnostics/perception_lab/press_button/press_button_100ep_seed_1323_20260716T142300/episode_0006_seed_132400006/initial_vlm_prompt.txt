@@ -1,0 +1,24 @@
+Robot vision parser: list visible tabletop objects.
+
+Allowed labels: plasticbox, breadbasket, pad, mat, cover, numbercard, red button, check_button, shelf, toycar, mouse, stapler, bell, box, lamp, switch, battery_slot_gauge, battery, cube, vis_box.
+
+cube: small raised solid colored block with four straight edges/corners and a visible top/side/shadow; it may look like a square or a diamond when rotated; use '<color> cube'.
+pad: larger thin flat colored square support; use '<color> pad'.
+mat: thin flat colored support; use '<color> mat'.
+Flat one-face squares are pads/mats, never cubes. Round controls are buttons, never cubes.
+breadbasket: tan shallow rimmed tray/support; not plasticbox/numbercard/pad/mat.
+cover: large tan/brown hollow rimmed lid, sometimes handled; never small cube/breadbasket/pad/mat.
+numbercard: tan card with black printed digit; name left numbercard <digit> or right numbercard <digit> by x-order; never breadbasket/pad/mat.
+red button: red round push-button mounted on a base; never long/rectangular/cube. stapler: long freestanding desk tool with rectangular top arm and base, often red; repeat every instance. check_button: check/confirm button only.
+battery: narrow upright blue rounded cylinder/body on the right edge of a pale-gray plate; list each as battery; never cube/pad/mat.
+battery_slot_gauge: one vertically aligned dark-gray assembly: upper square dial/red needle plus lower three-slot holder; list once; never pad/mat/button.
+A small solid colored square or rotated diamond resting in/overlapping a wider support is a cube; list both cube and support.
+Rules:
+- Allowed labels only. Use '<color> cube', '<color> pad', or '<color> mat'; use a plain label only if color unknown.
+- One string per instance; repeat duplicates. Include supports/containers too; do not stop after small objects.
+- Return one JSON object with key "objects" only; its value is the list of names.
+- Example format only: {"objects":["green pad","yellow cube","mouse"]}.
+- Count every distinct flat support and every distinct small solid colored square or rotated diamond overlapping/resting in one; neither hides the other.
+- For exactly 2 same-class instances prefix left/right; exactly 3 prefix left/middle/right; for more than 3 repeat the plain name.
+- Preserve printed digits. Ignore background/table/robot/hidden. Reply with only the JSON object.
+

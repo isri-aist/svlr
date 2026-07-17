@@ -1,0 +1,72 @@
+[
+  {
+    "bbox": [
+      146.0,
+      210.0,
+      174.0,
+      240.0
+    ],
+    "label": "red button",
+    "score": 0.5384068489074707,
+    "excluded_inner_candidate_indices": []
+  },
+  {
+    "bbox": [
+      71.0,
+      124.0,
+      124.0,
+      201.0
+    ],
+    "label": "breadbasket",
+    "score": 0.45577386021614075,
+    "excluded_inner_candidate_indices": []
+  },
+  {
+    "bbox": [
+      196.0,
+      124.0,
+      249.0,
+      201.0
+    ],
+    "label": "breadbasket",
+    "score": 0.45541051030158997,
+    "excluded_inner_candidate_indices": [
+      3
+    ]
+  },
+  {
+    "bbox": [
+      215.0,
+      156.0,
+      234.0,
+      174.0
+    ],
+    "label": "red cube red button",
+    "score": 0.4311649799346924,
+    "excluded_inner_candidate_indices": []
+  },
+  {
+    "bbox": [
+      133.0,
+      124.0,
+      186.0,
+      201.0
+    ],
+    "label": "cube",
+    "score": 0.42071861028671265,
+    "excluded_inner_candidate_indices": [
+      5
+    ]
+  },
+  {
+    "bbox": [
+      153.0,
+      154.0,
+      171.0,
+      173.0
+    ],
+    "label": "red cube button",
+    "score": 0.3745619058609009,
+    "excluded_inner_candidate_indices": []
+  }
+]

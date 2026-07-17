@@ -26,6 +26,7 @@ class ControlLoop:
         self.llm_name = args.llm_name
         self.llm_provider = args.llm_provider
         self.llm_is_chat = args.llm_is_chat
+        self.llm_thinking = getattr(args, "llm_thinking", False)
         self.llm = None
 
         self.vlm_name = args.vlm_name
@@ -41,6 +42,10 @@ class ControlLoop:
         self.llm_is_vlm = True if self.llm_name == self.vlm_name else False
         if self.llm_is_vlm:
             print("LLM is VLM")
+        print(
+            "LLM thinking mode: "
+            f"{'enabled' if self.llm_thinking else 'disabled'}"
+        )
 
         self.node = node  # ROS node will be initialized in main.py
 
@@ -104,6 +109,28 @@ class ControlLoop:
             enable_edgetam_tracking=getattr(args, "enable_edgetam_tracking", False),
             segmentation_use_vlm_image=getattr(args, "segmentation_use_vlm_image", False),
             debug_input_image_dir=getattr(args, "perception_input_debug_dir", "/tmp/svlr_perception_inputs"),
+            perception_labo_dir=getattr(args, "perception_labo_dir", None),
+            enable_candidate_vlm_refinement=getattr(
+                args, "enable_candidate_vlm_refinement", False
+            ),
+            candidate_grounding_query_mode=getattr(
+                args, "candidate_grounding_query_mode", "separate"
+            ),
+            candidate_refinement_prompt_file=getattr(
+                args, "candidate_refinement_prompt_file", None
+            ),
+            candidate_context_prompt_file=getattr(
+                args, "candidate_context_prompt_file", None
+            ),
+            candidate_audit_prompt_file=getattr(
+                args, "candidate_audit_prompt_file", None
+            ),
+            candidate_refinement_crop_long_side=getattr(
+                args, "candidate_refinement_crop_long_side", 256
+            ),
+            separate_nested_candidates=getattr(
+                args, "separate_nested_candidates", False
+            ),
         )
 
         # Initialize world memory shared by the prompt generator and action manager
@@ -205,6 +232,7 @@ class ControlLoop:
             provider=self.llm_provider,
             is_chat=self.llm_is_chat,
             llm_is_vlm=self.llm_is_vlm,
+            thinking=self.llm_thinking,
         )
         print(f"Generated Prompt:\n{self.llm.render_prompt(prompt)}")
         llm_output = self.llm.run(prompt)
@@ -212,15 +240,58 @@ class ControlLoop:
         self.llm = None
         torch.cuda.empty_cache()
         print(f"LLM Response:\n{llm_output}")
-        self.action_run(llm_output, environment_description_list)
+        self.action_run(
+            llm_output,
+            environment_description_list,
+            user_instruction=user_input,
+        )
         print(f"Generated actions:\n{self.get_actions()}")
         return self.get_actions(), llm_output
 
-    def action_run(self, llm_output: str, environment_description_list: List[Entity]):
+    def sync_environment_positions_from_memory(
+        self, environment_description_list: List[Entity]
+    ):
+        """Apply completed robot-side poses before a no-VLM continuation round."""
+        for entity in environment_description_list or []:
+            name = getattr(entity, "name", "")
+            record = self.world_memory.objects.get(name)
+            if record is None or record.current_position_robot is None:
+                continue
+            entity.robot_frame_pos = list(record.current_position_robot)
+
+    def action_run(
+        self,
+        llm_output: str,
+        environment_description_list: List[Entity],
+        user_instruction: str | None = None,
+    ):
         self.action.run(
             llm_output,
             environment_description_list,
+            user_instruction=user_instruction,
         )
+
+    def reset_session(self):
+        """Reset per-episode state while keeping models/controllers configured."""
+        self.llm = None
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+        self.world_memory = WorldMemory()
+        self.prompt_generator.world_memory = self.world_memory
+        self.action.world_memory = self.world_memory
+        self.action.pending_memory_updates = []
+        self.action.robot_action_class.reset_actions()
+
+        self.perception.reset_all_session()
+        self.perception.environment_description_list = []
+        self.perception.debug_records = []
+        self.perception.frame_with_masks_and_centers = None
+        self.perception.image = None
+        self.perception.segmentation_image = None
+        self.perception.depth_image_m = None
+        self.perception.inference_sessions.clear()
+        self.perception.local_frame_idx.clear()
 
     def action_tracking(self, environment_description_list: List[Entity]):
         return self.action.action_tracking(environment_description_list)

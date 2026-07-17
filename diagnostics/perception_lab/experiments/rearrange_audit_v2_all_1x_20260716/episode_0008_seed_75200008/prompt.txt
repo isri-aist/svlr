@@ -1,0 +1,26 @@
+Resolve two independent draft classifications for 5 segmentation candidates.
+
+Draft A was produced from isolated depth-cleaned masks:
+["red button", "blue pad", "red pad", "red cube", "blue pad"]
+
+Draft B was produced from the complete RGB scene plus contextual candidate crops:
+["red button", "blue pad", "red cube", "red cube", "blue pad"]
+
+Neither draft is privileged and neither is a required category multiset. Return one final corrected label for every row. Resolve disagreements from the direct two-dimensional mask observations:
+row 1: bbox_width_px=30.0, bbox_height_px=28.0, contains_rows=none, contained_in_rows=none
+row 2: bbox_width_px=37.0, bbox_height_px=35.0, contains_rows=none, contained_in_rows=none
+row 3: bbox_width_px=20.0, bbox_height_px=19.0, contains_rows=none, contained_in_rows=none
+row 4: bbox_width_px=24.0, bbox_height_px=19.0, contains_rows=none, contained_in_rows=none
+row 5: bbox_width_px=36.0, bbox_height_px=35.0, contains_rows=none, contained_in_rows=none
+
+Reasoning rules:
+
+- A compact candidate contained in a distinctly larger candidate is a separate physical object. If the compact candidate has a block shape and rests on the larger receiving region, the compact object is a cube and the larger region is a support such as a pad or mat.
+- Candidates with the same dominant color, outline, material, and original footprint dimensions must use the same base category, including when one is partially occluded.
+- An isolated mask can show only the top face of a solid object, so Draft A can incorrectly call a compact cube a pad.
+- A contextual crop can make a flat square support look solid, so Draft B can incorrectly call a broad pad a cube.
+- Preserve the observed dominant color for every cube, pad, and mat. Never drop a visible color merely because a draft omitted it.
+
+Allowed base categories: plasticbox, breadbasket, pad, mat, cover, numbercard, red button, check_button, shelf, toycar, mouse, stapler, bell, box, lamp, switch, battery_slot_gauge, battery, cube, vis_box, none.
+
+Reply only with one JSON object whose key is "objects" and whose value contains exactly 5 strings in row order.

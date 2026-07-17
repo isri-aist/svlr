@@ -5,6 +5,8 @@ from typing import Any
 
 import numpy as np
 
+from src.perception_assignment import SUPPORT_CLASS_LABELS
+
 
 @dataclass
 class SceneGraphConfig:
@@ -147,10 +149,28 @@ class SceneGraphBuilder:
         return support_edges
 
     def _support_relation(self, obj: dict[str, Any], support: dict[str, Any]):
+        object_is_known_support = obj["class_label"] in SUPPORT_CLASS_LABELS
+        support_is_known_support = support["class_label"] in SUPPORT_CLASS_LABELS
+        # Category semantics only constrain the direction of a relation.  They
+        # never create one without the same geometric overlap/proximity evidence
+        # required below.  This prevents an object and its flat support from
+        # becoming reciprocal supports when a detector returns co-segmented masks.
+        if object_is_known_support and not support_is_known_support:
+            return None
+
         z_gap = self._support_z_gap(obj, support)
         if z_gap is None:
             return None
-        if z_gap < -self.config.support_max_vertical_overlap_m:
+        max_vertical_overlap = self.config.support_max_vertical_overlap_m
+        if support_is_known_support and not object_is_known_support:
+            # A flat support mask can include the object sitting on it.  In that
+            # observable co-segmentation case both masks inherit the object's
+            # height, so allow at most one object-height of vertical overlap.
+            max_vertical_overlap = max(
+                max_vertical_overlap,
+                float(obj.get("height_m") or 0.0) + 0.005,
+            )
+        if z_gap < -max_vertical_overlap:
             return None
         if z_gap > self.config.support_max_vertical_gap_m:
             return None
@@ -172,9 +192,12 @@ class SceneGraphBuilder:
 
         evidence = []
         score = 0.0
-        if -self.config.support_max_vertical_overlap_m <= z_gap <= self.config.support_max_vertical_gap_m:
+        if -max_vertical_overlap <= z_gap <= self.config.support_max_vertical_gap_m:
             evidence.append("height_consistent")
             score += 1.4
+        if support_is_known_support and not object_is_known_support:
+            evidence.append("support_category_direction")
+            score += 0.3
         if xy_near:
             evidence.append("xy_close")
             score += 0.8
@@ -210,6 +233,9 @@ class SceneGraphBuilder:
         }
 
     def _looks_like_free_support_candidate(self, geom: dict[str, Any], all_geometries) -> bool:
+        class_label = geom.get("class_label", "")
+        if class_label and class_label not in SUPPORT_CLASS_LABELS:
+            return False
         if geom["bbox_area"] <= 0:
             return False
         other_areas = [
@@ -254,6 +280,7 @@ class SceneGraphBuilder:
         return {
             "entity": entity,
             "name": entity.name,
+            "class_label": str(getattr(entity, "base_name", "") or "").strip(),
             "xyz": self._xyz(entity),
             "bbox": bbox,
             "bbox_area": self._bbox_area(bbox),

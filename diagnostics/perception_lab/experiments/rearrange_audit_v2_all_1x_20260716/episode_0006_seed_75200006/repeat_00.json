@@ -1,0 +1,30 @@
+{
+  "episode": "episode_0006_seed_75200006",
+  "repeat": 0,
+  "model": "qwen3.5:27b",
+  "draft_labels": [
+    "red button",
+    "blue pad",
+    "blue pad",
+    "red cube",
+    "red cube"
+  ],
+  "captured_draft_labels": [
+    "red button",
+    "blue pad",
+    "blue pad",
+    "red cube",
+    "red pad"
+  ],
+  "candidate_count": 5,
+  "labels": [
+    "red button",
+    "blue pad",
+    "blue pad",
+    "red cube",
+    "red cube"
+  ],
+  "valid": true,
+  "elapsed_seconds": 16.273345477995463,
+  "raw": "{\n  \"objects\": [\n    \"red button\",\n    \"blue pad\",\n    \"blue pad\",\n    \"red cube\",\n    \"red cube\"\n  ]\n}"
+}

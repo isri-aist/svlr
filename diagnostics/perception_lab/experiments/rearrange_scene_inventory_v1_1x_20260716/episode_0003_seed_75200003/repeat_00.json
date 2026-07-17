@@ -1,0 +1,14 @@
+{
+  "episode": "episode_0003_seed_75200003",
+  "repeat": 0,
+  "model": "qwen3.5:27b",
+  "labels": [
+    "red button",
+    "red cube",
+    "blue pad",
+    "red cube",
+    "blue cube"
+  ],
+  "elapsed_seconds": 16.020312046981417,
+  "raw": "{\n    \"objects\": [\n        \"red button\",\n        \"red cube\",\n        \"blue pad\",\n        \"red cube\",\n        \"blue cube\"\n    ]\n}"
+}

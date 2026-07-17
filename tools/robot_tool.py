@@ -162,7 +162,7 @@ class RobotCamera:
             q95 = np.nanpercentile(pts, 95, axis=0)
             if not (np.isfinite(q05).all() and np.isfinite(q50).all() and np.isfinite(q95).all()):
                 continue
-            return {
+            stats = {
                 "source": source,
                 "count": int(pts.shape[0]),
                 "q05_m": q05.astype(float).tolist(),
@@ -170,6 +170,70 @@ class RobotCamera:
                 "q95_m": q95.astype(float).tolist(),
                 "z_extent_m": float(max(0.0, q95[2] - q05[2])),
             }
+            # Estimate an oriented planar heading for asymmetric objects. PCA
+            # supplies the long axis; the broader end of a T-like silhouette
+            # disambiguates its sign. Symmetric objects intentionally omit it.
+            if pts.shape[0] >= 30:
+                xy = pts[:, :2].astype(np.float64)
+                center_xy = np.nanmedian(xy, axis=0)
+                centered = xy - center_xy
+                covariance = np.cov(centered, rowvar=False)
+                try:
+                    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+                    order = np.argsort(eigenvalues)
+                    minor_value = float(eigenvalues[order[0]])
+                    major_value = float(eigenvalues[order[-1]])
+                    major_axis = eigenvectors[:, order[-1]].astype(np.float64)
+                    minor_axis = np.array([-major_axis[1], major_axis[0]])
+                    projection = centered @ major_axis
+                    transverse = centered @ minor_axis
+                    low = transverse[projection <= np.nanpercentile(projection, 25)]
+                    high = transverse[projection >= np.nanpercentile(projection, 75)]
+                    low_width = float(np.nanpercentile(low, 90) - np.nanpercentile(low, 10))
+                    high_width = float(np.nanpercentile(high, 90) - np.nanpercentile(high, 10))
+                    if low_width > high_width:
+                        major_axis = -major_axis
+                        projection = -projection
+                        transverse = -transverse
+                        low_width, high_width = high_width, low_width
+                    anisotropy = major_value / max(minor_value, 1e-9)
+                    end_ratio = high_width / max(low_width, 1e-6)
+                    # The PCA axis is useful even when its sign cannot be inferred
+                    # (for example, a visually symmetric cylinder).  Keep that
+                    # unsigned axis separate from ``oriented_heading_xy``, whose
+                    # sign is only emitted for asymmetric silhouettes.
+                    if anisotropy >= 1.15:
+                        stats["principal_axis_xy"] = (
+                            major_axis.astype(float).tolist()
+                        )
+                        stats["principal_axis_anisotropy"] = float(anisotropy)
+                    if anisotropy >= 1.15 and end_ratio >= 1.15:
+                        stats["oriented_heading_xy"] = major_axis.astype(float).tolist()
+                        stats["heading_anisotropy"] = float(anisotropy)
+                        stats["heading_end_width_ratio"] = float(end_ratio)
+                        # A center-of-mask grasp can land on the broad cap of a
+                        # strongly asymmetric object. Use the middle of its
+                        # narrow section instead. Because the heading points to
+                        # the broad end, low longitudinal projections select the
+                        # opposite stem while staying away from its extreme tip.
+                        if anisotropy >= 1.30 and end_ratio >= 1.50:
+                            p05, p30 = np.nanpercentile(projection, [5, 30])
+                            narrow_indices = (projection >= p05) & (projection <= p30)
+                            narrow_points = pts[narrow_indices]
+                            if narrow_points.shape[0] >= 10:
+                                grasp_xy = np.nanmedian(narrow_points[:, :2], axis=0)
+                                grasp_z = float(
+                                    np.nanpercentile(narrow_points[:, 2], 95)
+                                )
+                                if np.isfinite(grasp_xy).all() and np.isfinite(grasp_z):
+                                    stats["asymmetric_grasp_point_m"] = [
+                                        float(grasp_xy[0]),
+                                        float(grasp_xy[1]),
+                                        grasp_z,
+                                    ]
+                except (TypeError, ValueError, np.linalg.LinAlgError):
+                    pass
+            return stats
         return None
 
     def pixel_to_sim_world_robot_pose(self, pixel_pose, mask=None, bbox=None):

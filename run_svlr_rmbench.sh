@@ -12,13 +12,43 @@ export SVLR_DISABLE_EDGETAM_TRACKING="${SVLR_DISABLE_EDGETAM_TRACKING:-1}"
 # keep Grounded-SAM-2 on that same image unless explicitly disabled.
 export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
 GSAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$HOME/Documents/Grounded-SAM-2}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REGION_PROMPT="${SVLR_CANDIDATE_REFINEMENT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_region_prompt.txt}"
+CONTEXT_PROMPT="${SVLR_CANDIDATE_CONTEXT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_context_prompt.txt}"
+AUDIT_PROMPT="${SVLR_CANDIDATE_AUDIT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_audit_prompt.txt}"
+INSTANCE_ID="${SVLR_INSTANCE_ID:-default}"
+ROBOT_PORT="${SVLR_ROBOT_PORT:-65500}"
+GRADIO_PORT="${SVLR_GRADIO_PORT:-7860}"
+RUNTIME_DIR="${SVLR_RUNTIME_DIR:-/tmp/svlr-rmbench/$INSTANCE_ID/svlr}"
 
-python main.py \
+mkdir -p \
+  "$RUNTIME_DIR/tmp" \
+  "$RUNTIME_DIR/gradio" \
+  "$RUNTIME_DIR/perception_inputs" \
+  "$RUNTIME_DIR/perception_lab"
+export TMPDIR="${SVLR_TMPDIR:-$RUNTIME_DIR/tmp}"
+export GRADIO_TEMP_DIR="${SVLR_GRADIO_TEMP_DIR:-$RUNTIME_DIR/gradio}"
+export SVLR_PERCEPTION_OVERLAY_DEBUG_PATH="${SVLR_PERCEPTION_OVERLAY_DEBUG_PATH:-$RUNTIME_DIR/last_perception_overlay.png}"
+export SVLR_PERCEPTION_INPUT_DEBUG_DIR="${SVLR_PERCEPTION_INPUT_DEBUG_DIR:-$RUNTIME_DIR/perception_inputs}"
+export SVLR_PERCEPTION_LABO_DIR="${SVLR_PERCEPTION_LABO_DIR:-$RUNTIME_DIR/perception_lab}"
+
+echo "[SVLR instance] id=$INSTANCE_ID robot_port=$ROBOT_PORT gradio_port=$GRADIO_PORT runtime=$RUNTIME_DIR"
+
+if command -v fuser >/dev/null 2>&1 && fuser -s "${GRADIO_PORT}/tcp"; then
+  echo "Port ${GRADIO_PORT} is already in use. Stop the matching SVLR instance before re-running." >&2
+  exit 1
+fi
+
+# Unbuffered stdout is part of the validation trace contract: tee must retain
+# the final raw VLM/LLM output even when the long-lived server is stopped after
+# RMBench has emitted its verdict.
+python -u main.py \
   --robot_name RMBENCH \
   --http_server 127.0.0.1 \
-  --port 65500 \
+  --port "$ROBOT_PORT" \
+  --gradio-port "$GRADIO_PORT" \
   --llm_provider Ollama \
-  --llm_name qwen3.5:4b \
+  --llm_name qwen3.5:9b \
   --vlm_provider Ollama \
   --vlm_name qwen3-vl:8b \
   --vlm_object_preset rmbench \
@@ -31,6 +61,15 @@ python main.py \
   --grounded-sam2-grounding-dino-checkpoint "${SVLR_GROUNDING_DINO_CHECKPOINT:-$GSAM2_REPO/gdino_checkpoints/groundingdino_swint_ogc.pth}" \
   --grounded-sam2-box-threshold "${SVLR_GROUNDED_SAM2_BOX_THRESHOLD:-0.25}" \
   --grounded-sam2-text-threshold "${SVLR_GROUNDED_SAM2_TEXT_THRESHOLD:-0.20}" \
+  --enable-depth-mask-validation \
+  --depth-mask-outlier-threshold-m "${SVLR_DEPTH_MASK_OUTLIER_THRESHOLD_M:-0.02}" \
+  --enable-candidate-vlm-refinement \
+  --candidate-grounding-query-mode "${SVLR_CANDIDATE_GROUNDING_QUERY_MODE:-combined}" \
+  --candidate-refinement-prompt-file "$REGION_PROMPT" \
+  --candidate-context-prompt-file "$CONTEXT_PROMPT" \
+  --candidate-audit-prompt-file "$AUDIT_PROMPT" \
+  --candidate-refinement-crop-long-side "${SVLR_CANDIDATE_REFINEMENT_CROP_LONG_SIDE:-256}" \
+  --separate-nested-candidates \
   --enable-scene-graph \
   --scene-graph-near-distance-m "${SVLR_SCENE_GRAPH_NEAR_DISTANCE_M:-0.16}" \
   --scene-graph-max-relations-per-entity "${SVLR_SCENE_GRAPH_MAX_RELATIONS_PER_ENTITY:-12}" \

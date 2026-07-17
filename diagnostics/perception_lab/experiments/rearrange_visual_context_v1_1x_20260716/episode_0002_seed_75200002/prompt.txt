@@ -1,0 +1,18 @@
+You are jointly classifying 5 segmentation candidates. The image has exactly 5 rows, read from top to bottom. Return exactly 5 labels in the same order.
+
+Each row contains the original RGB pixels retained by one segmentation mask. Neutral gray is outside that mask or is a separately segmented foreground object removed from a larger underlying region. A segmentation mask can expose only the visible top face of a three-dimensional object, so apparent flatness of an isolated crop is not by itself evidence that the physical object is a flat support.
+
+Classify from visible shape, outline, material, shading, relative footprint, and consistency across all rows:
+
+- cube: a compact solid colored block; its retained region can be a square top face with little or no visible side.
+- pad: a wider rigid flat support, commonly with a broad footprint; it may contain a neutral-gray hole where an object resting on it was removed.
+- mat: a broad thin flexible sheet-like support, substantially wider than a small block.
+- red button: a circular red push control.
+- breadbasket: a tan shallow rectangular tray with a raised rim.
+- numbercard: a tan card with one large printed digit; preserve the digit.
+
+Use the same base category for visually equivalent repeated instances. Preserve the dominant visible color for every cube, pad, and mat. Allowed color words are red, blue, green, yellow, purple, orange, black, white, gray, brown, pink, cyan, and magenta. Use "none" only for background, table, shadow, or an unusable fragment.
+
+Allowed base categories: plasticbox, breadbasket, pad, mat, cover, numbercard, red button, check_button, shelf, toycar, mouse, stapler, bell, box, lamp, switch, battery_slot_gauge, battery, cube, vis_box, none.
+
+Reply with only one JSON object with key "objects". Its list must contain exactly 5 strings in top-to-bottom row order.

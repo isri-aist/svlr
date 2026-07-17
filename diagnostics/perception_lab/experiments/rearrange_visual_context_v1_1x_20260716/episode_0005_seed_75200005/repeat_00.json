@@ -1,0 +1,18 @@
+{
+  "timestamp_utc": "2026-07-16T05:20:46.976949+00:00",
+  "episode": "episode_0005_seed_75200005",
+  "repeat": 0,
+  "model": "qwen3.5:27b",
+  "generation_seed": 0,
+  "elapsed_seconds": 15.705428065004526,
+  "valid": true,
+  "labels": [
+    "red button",
+    "pad",
+    "cube",
+    "cube",
+    "pad"
+  ],
+  "raw": "{\n  \"objects\": [\n    \"red button\",\n    \"pad\",\n    \"cube\",\n    \"cube\",\n    \"pad\"\n  ]\n}",
+  "error": null
+}

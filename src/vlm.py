@@ -37,13 +37,14 @@ COLOR_DESCRIPTOR_TOKENS = {
     "gray",
     "grey",
     "brown",
+    "tan",
+    "beige",
     "pink",
     "cyan",
     "magenta",
 }
 
-COLORABLE_ALLOWED_LABELS = {"cube"}
-
+COLORABLE_ALLOWED_LABELS = {"cube", "pad", "mat"}
 
 class VLM:
     def __init__(
@@ -61,6 +62,7 @@ class VLM:
         self.candidate_objects = self._normalize_candidates(candidate_objects)
         self.candidate_guidance = str(candidate_guidance or "").strip()
         self.prompt = self._build_prompt(self.candidate_objects, self.candidate_guidance)
+        self.last_inference_seconds = 0.0
 
     @staticmethod
     def _normalize_candidates(candidate_objects: Optional[Iterable[str]]) -> List[str]:
@@ -145,23 +147,22 @@ class VLM:
             else ""
         )
         naming_rule = (
-            "- Use only allowed labels. Colored blocks: '<color> cube'; plain cube only if color unknown."
+            "- Allowed labels only. Use '<color> cube', '<color> pad', or "
+            "'<color> mat'; use a plain label only if color unknown."
             if allowed_labels
             else "- Use concise visual object names; add obvious colors when useful."
         )
         guidance_block = f"{candidate_guidance}\n" if candidate_guidance else ""
-        return f"""Robot vision parser. List visible tabletop objects only.
+        return f"""Robot vision parser: list visible tabletop objects.
 
 {allowed_line}{guidance_block}Rules:
 {naming_rule}
-- One string per visible instance; repeat duplicates.
-- Include supports/containers too; do not stop after small objects.
-- Valid one-line JSON only: double-quoted strings, never object/dict/key:value.
-- Example format only: ["blue cube", "blue cube", "mouse"].
-- No markdown, <think>, repeated array, or extra text.
-- No spatial words: left/middle/right/front/back/top/bottom.
-- Ignore background/table/robot/hidden.
-- Entire reply must start with [ and end with ].
+- One string per instance; repeat duplicates. Include supports/containers too; do not stop after small objects.
+- Return one JSON object with key "objects" only; its value is the list of names.
+- Example format only: {{"objects":["green pad","yellow cube","mouse"]}}.
+- Count every distinct flat support and every distinct small solid colored square or rotated diamond overlapping/resting in one; neither hides the other.
+- For exactly 2 same-class instances prefix left/right; exactly 3 prefix left/middle/right; for more than 3 repeat the plain name.
+- Preserve printed digits. Ignore background/table/robot/hidden. Reply with only the JSON object.
 """
 
     @staticmethod
@@ -215,46 +216,70 @@ class VLM:
     def _sanitize_parsed_items(self, items: Iterable[str]) -> List[str]:
         cleaned = []
         for item in items:
-            name = self._remove_spatial_descriptors(str(item).strip())
+            # Preserve observable ordering for instance association. The
+            # reference parser removes these words from GroundingDINO prompts
+            # while retaining them as spatial constraints and executable names.
+            name = str(item).strip()
             name = self._canonicalize_to_allowed_label(name)
             if name:
                 cleaned.append(name)
         return cleaned
 
     def run(self):
-        # single-round single-image conversation
-        start = time.time()
+        """Run one structured visual inventory request without response fusion."""
+        start = time.perf_counter()
+        schema = {
+            "type": "object",
+            "properties": {
+                "objects": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["objects"],
+            "additionalProperties": False,
+        }
         payload = {
             "model": self.name,
             "prompt": self.prompt,
+            "stream": False,
             "keep_alive": 0,
+            "think": False,
+            "format": schema,
+            "options": {
+                "temperature": 0.0,
+                "seed": 0,
+                "num_ctx": 8192,
+                "num_predict": 256,
+            },
         }
         if self.image is not None:
-            payload["images"] = [self.image]
+            payload["images"] = (
+                list(self.image)
+                if isinstance(self.image, (list, tuple))
+                else [self.image]
+            )
 
-        response = requests.post(
-            "http://localhost:11434/api/generate",
-            json=payload,
-            stream=True,
-        )
-        output = ""
-        if response.status_code == 200:
-            for line in response.iter_lines():
-                if line:
-                    try:
-                        data = json.loads(line.decode("utf-8"))
-                        output += data.get("response", "")
-                    except json.JSONDecodeError:
-                        print("Could not decode:", line)
-        else:
-            print("Request failed with status", response.status_code)
-            print(response.text)
-        end = time.time()
-        print(f"VLM {self.name} Inference time = {end - start}s")
+        try:
+            response = requests.post(
+                "http://localhost:11434/api/generate",
+                json=payload,
+                stream=False,
+                timeout=(10.0, 75.0),
+            )
+            if response.status_code != 200:
+                raise RuntimeError(
+                    f"VLM HTTP {response.status_code}: {response.text[:500]}"
+                )
+            data = response.json()
+            output = str(data.get("response") or data.get("thinking") or "").strip()
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
+            self.last_inference_seconds = time.perf_counter() - start
+            raise RuntimeError(f"VLM request failed: {exc}") from exc
+
+        self.last_inference_seconds = time.perf_counter() - start
+        print(f"VLM {self.name} Inference time = {self.last_inference_seconds}s")
         print(f"VLM Candidate Objects = {self.candidate_objects}")
         print(f"VLM Prompt = {self.prompt}")
-        print(f"VLM Response = {output.strip()}")
-        return output.strip()
+        print(f"VLM Response = {output}")
+        return output
 
     def use_as_a_llm(self, prompt: str):
         start = time.time()
@@ -286,51 +311,25 @@ class VLM:
         return output.strip()
 
     def parse_vlm_output(self):
-        """
-        Parse the JSON-style output from a VLM into a clean list of strings.
-
-        Args:
-            text (str): The VLM response, expected to be a JSON array of strings.
-
-        Returns:
-            list[str]: A list of trimmed object descriptions.
-        """
-        text = self.raw_output.strip()
-
-        # Some Ollama models wrap JSON in markdown fences. Keep the parser
-        # strict when possible, but recover that common format cleanly.
-        fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL)
-        if fenced:
-            text = fenced.group(1).strip()
-
+        """Parse the single schema-constrained VLM response strictly."""
         try:
-            # Attempt to parse as JSON
-            text_list = json.loads(text)
-
-            # Ensure it's a list of strings
-            if isinstance(text_list, list):
-                text_list = [
-                    str(t).strip()
-                    for t in text_list
-                    if isinstance(t, (str, int, float))
-                ]
-                return self._sanitize_parsed_items(t for t in text_list if t)
-            else:
-                raise ValueError("Parsed JSON is not a list.")
-
-        except json.JSONDecodeError:
-            # Fallback: Try to recover if brackets or quotes are missing
-            items = re.findall(r'"(.*?)"|\'(.*?)\'', self.raw_output)
-            text_list = [a or b for a, b in items]
-            return self._sanitize_parsed_items(t.strip() for t in text_list if t.strip())
+            data = json.loads(self.raw_output)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"VLM response is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict) or set(data) != {"objects"}:
+            raise ValueError("VLM response must be one object with only key 'objects'")
+        objects = data["objects"]
+        if not isinstance(objects, list) or not all(
+            isinstance(item, str) for item in objects
+        ):
+            raise ValueError("VLM 'objects' must be a list of strings")
+        return self._sanitize_parsed_items(
+            item.strip() for item in objects if item.strip()
+        )
 
     def run_and_parse(self):
         self.raw_output = self.run()
         self.raw_model_output = self.raw_output
         parsed_output = self.parse_vlm_output()
-        sanitized_output = json.dumps(parsed_output, ensure_ascii=True)
-        if sanitized_output != self.raw_output:
-            print(f"VLM Sanitized Output = {sanitized_output}")
-            self.raw_output = sanitized_output
         print(f"VLM Parsed Output = {parsed_output}")
         return parsed_output

@@ -1,0 +1,177 @@
+[
+  {
+    "source_id": "grounded-sam-2:4",
+    "label": "numbercard",
+    "score": 0.5377663969993591,
+    "bbox": [
+      138.0,
+      0.0,
+      198.0,
+      77.0
+    ],
+    "center": [
+      167.5369725967812,
+      37.82514136581122
+    ],
+    "mask_pixels": 4598,
+    "mean_rgb": [
+      157.34732055664062,
+      143.46542358398438,
+      123.53153228759766
+    ],
+    "excluded_inner_candidate_indices": [],
+    "metadata": {
+      "raw_index": 4,
+      "depth_validation": {
+        "depth_mask_pixels": 4597,
+        "depth_valid_pixels": 4597,
+        "depth_valid_ratio": 1.0,
+        "depth_cleaned": true,
+        "depth_clean_pixels": 4598,
+        "accepted": true,
+        "raw_depth_median_m": 0.581000030040741,
+        "raw_depth_iqr90_10_m": 0.00299990177154541
+      }
+    }
+  },
+  {
+    "source_id": "grounded-sam-2:1",
+    "label": "red button",
+    "score": 0.5260273218154907,
+    "bbox": [
+      215.0,
+      131.0,
+      245.0,
+      159.0
+    ],
+    "center": [
+      229.44444444444446,
+      144.16592592592593
+    ],
+    "mask_pixels": 675,
+    "mean_rgb": [
+      218.9066619873047,
+      84.23258972167969,
+      84.85481262207031
+    ],
+    "excluded_inner_candidate_indices": [],
+    "metadata": {
+      "raw_index": 1,
+      "depth_validation": {
+        "depth_mask_pixels": 851,
+        "depth_valid_pixels": 851,
+        "depth_valid_ratio": 1.0,
+        "depth_cleaned": true,
+        "depth_clean_pixels": 675,
+        "accepted": true,
+        "raw_depth_median_m": 0.5440000295639038,
+        "raw_depth_iqr90_10_m": 0.02799999713897705
+      }
+    }
+  },
+  {
+    "source_id": "grounded-sam-2:2",
+    "label": "red button",
+    "score": 0.5238346457481384,
+    "bbox": [
+      75.0,
+      130.0,
+      105.0,
+      159.0
+    ],
+    "center": [
+      89.46980854197349,
+      144.00736377025038
+    ],
+    "mask_pixels": 679,
+    "mean_rgb": [
+      218.8865966796875,
+      84.18409729003906,
+      84.72459411621094
+    ],
+    "excluded_inner_candidate_indices": [],
+    "metadata": {
+      "raw_index": 2,
+      "depth_validation": {
+        "depth_mask_pixels": 856,
+        "depth_valid_pixels": 856,
+        "depth_valid_ratio": 1.0,
+        "depth_cleaned": true,
+        "depth_clean_pixels": 679,
+        "accepted": true,
+        "raw_depth_median_m": 0.5440000295639038,
+        "raw_depth_iqr90_10_m": 0.02799999713897705
+      }
+    }
+  },
+  {
+    "source_id": "grounded-sam-2:0",
+    "label": "numbercard",
+    "score": 0.5198203921318054,
+    "bbox": [
+      64.0,
+      0.0,
+      123.0,
+      77.0
+    ],
+    "center": [
+      93.30916796787865,
+      38.016506803479814
+    ],
+    "mask_pixels": 4483,
+    "mean_rgb": [
+      162.3428497314453,
+      148.99285888671875,
+      129.99130249023438
+    ],
+    "excluded_inner_candidate_indices": [],
+    "metadata": {
+      "raw_index": 0,
+      "depth_validation": {
+        "depth_mask_pixels": 4481,
+        "depth_valid_pixels": 4481,
+        "depth_valid_ratio": 1.0,
+        "depth_cleaned": true,
+        "depth_clean_pixels": 4483,
+        "accepted": true,
+        "raw_depth_median_m": 0.5840001106262207,
+        "raw_depth_iqr90_10_m": 0.004999995231628418
+      }
+    }
+  },
+  {
+    "source_id": "grounded-sam-2:3",
+    "label": "red button",
+    "score": 0.4978891611099243,
+    "bbox": [
+      146.0,
+      131.0,
+      174.0,
+      159.0
+    ],
+    "center": [
+      159.5,
+      144.29617834394904
+    ],
+    "mask_pixels": 628,
+    "mean_rgb": [
+      203.42198181152344,
+      78.6496810913086,
+      79.11943054199219
+    ],
+    "excluded_inner_candidate_indices": [],
+    "metadata": {
+      "raw_index": 3,
+      "depth_validation": {
+        "depth_mask_pixels": 777,
+        "depth_valid_pixels": 777,
+        "depth_valid_ratio": 1.0,
+        "depth_cleaned": true,
+        "depth_clean_pixels": 628,
+        "accepted": true,
+        "raw_depth_median_m": 0.5440000295639038,
+        "raw_depth_iqr90_10_m": 0.02799999713897705
+      }
+    }
+  }
+]

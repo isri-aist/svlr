@@ -1,0 +1,757 @@
+[
+  {
+    "name": "red_button_1",
+    "base_name": "red button",
+    "source_name": "red button",
+    "backend": "grounded-sam-2",
+    "prompt": "red button",
+    "label": "red button",
+    "score": 0.5672774910926819,
+    "bbox": [
+      75.0,
+      131.0,
+      106.0,
+      159.0
+    ],
+    "pixel": [
+      90,
+      144
+    ],
+    "distance_m": 0.5450000166893005,
+    "distance_valid": true,
+    "robot_xyz": [
+      -0.1474103182554245,
+      -0.14744678139686584,
+      0.7798534631729126
+    ],
+    "mask_pixels": 676,
+    "scene_relations": [
+      {
+        "type": "left_of",
+        "target": "red_button_2",
+        "distance_m": 0.148
+      },
+      {
+        "type": "near",
+        "target": "red_button_2",
+        "distance_m": 0.148
+      },
+      {
+        "type": "left_of",
+        "target": "numbercard 6",
+        "distance_m": 0.1662
+      },
+      {
+        "type": "behind",
+        "target": "numbercard 1",
+        "distance_m": 0.2346
+      },
+      {
+        "type": "behind",
+        "target": "numbercard 6",
+        "distance_m": 0.2365
+      },
+      {
+        "type": "left_of",
+        "target": "red_button_3",
+        "distance_m": 0.296
+      }
+    ],
+    "debug_metadata": {
+      "backend": "grounded-sam-2",
+      "source_id": "grounded-sam-2:numbercard. red button:2",
+      "prompt": "numbercard. red button",
+      "label": "red button",
+      "score": 0.5672774910926819,
+      "bbox": [
+        75.0,
+        131.0,
+        106.0,
+        159.0
+      ],
+      "center": [
+        89.90384615384616,
+        144.44082840236686
+      ],
+      "area": 868.0,
+      "mask_pixels": 676,
+      "mean_rgb": [
+        219.0798797607422,
+        84.13166046142578,
+        84.85798645019531
+      ],
+      "metadata": {
+        "raw_index": 2,
+        "depth_validation": {
+          "depth_mask_pixels": 676,
+          "depth_valid_pixels": 676,
+          "depth_valid_ratio": 1.0,
+          "depth_cleaned": true,
+          "depth_clean_pixels": 676,
+          "accepted": true,
+          "raw_depth_median_m": 0.5450000166893005,
+          "raw_depth_iqr90_10_m": 0.0009999871253967285
+        },
+        "world_xyz_stats": {
+          "source": "mask",
+          "count": 676,
+          "q05_m": [
+            -0.1724211685359478,
+            -0.17343678325414658,
+            0.7730853855609894
+          ],
+          "median_m": [
+            -0.14742179960012436,
+            -0.14790088683366776,
+            0.7795538306236267
+          ],
+          "q95_m": [
+            -0.12143532931804657,
+            -0.1244347020983696,
+            0.7799623608589172
+          ],
+          "z_extent_m": 0.0068769752979278564
+        },
+        "candidate_vlm_refinement": {
+          "candidate_index": 1,
+          "label": "red button",
+          "model": "qwen3.5:27b",
+          "seconds": 14.183605305996025,
+          "accepted": true
+        },
+        "_svlr_assigned_class": "red button"
+      },
+      "world_xyz_stats": {
+        "source": "mask",
+        "count": 676,
+        "q05_m": [
+          -0.1724211685359478,
+          -0.17343678325414658,
+          0.7730853855609894
+        ],
+        "median_m": [
+          -0.14742179960012436,
+          -0.14790088683366776,
+          0.7795538306236267
+        ],
+        "q95_m": [
+          -0.12143532931804657,
+          -0.1244347020983696,
+          0.7799623608589172
+        ],
+        "z_extent_m": 0.0068769752979278564
+      },
+      "spatial_alias": "left red button"
+    }
+  },
+  {
+    "name": "red_button_2",
+    "base_name": "red button",
+    "source_name": "red button",
+    "backend": "grounded-sam-2",
+    "prompt": "red button",
+    "label": "red button",
+    "score": 0.5576646327972412,
+    "bbox": [
+      146.0,
+      131.0,
+      174.0,
+      159.0
+    ],
+    "pixel": [
+      160,
+      145
+    ],
+    "distance_m": 0.5450000166893005,
+    "distance_valid": true,
+    "robot_xyz": [
+      0.0005859299562871456,
+      -0.15061187744140625,
+      0.7795513868331909
+    ],
+    "mask_pixels": 627,
+    "scene_relations": [
+      {
+        "type": "right_of",
+        "target": "numbercard 1",
+        "distance_m": 0.1478
+      },
+      {
+        "type": "left_of",
+        "target": "red_button_3",
+        "distance_m": 0.148
+      },
+      {
+        "type": "near",
+        "target": "red_button_1",
+        "distance_m": 0.148
+      },
+      {
+        "type": "near",
+        "target": "red_button_3",
+        "distance_m": 0.148
+      },
+      {
+        "type": "right_of",
+        "target": "red_button_1",
+        "distance_m": 0.148
+      },
+      {
+        "type": "behind",
+        "target": "numbercard 1",
+        "distance_m": 0.2377
+      },
+      {
+        "type": "behind",
+        "target": "numbercard 6",
+        "distance_m": 0.2396
+      }
+    ],
+    "debug_metadata": {
+      "backend": "grounded-sam-2",
+      "source_id": "grounded-sam-2:numbercard. red button:0",
+      "prompt": "numbercard. red button",
+      "label": "red button",
+      "score": 0.5576646327972412,
+      "bbox": [
+        146.0,
+        131.0,
+        174.0,
+        159.0
+      ],
+      "center": [
+        159.65709728867623,
+        144.6395534290271
+      ],
+      "area": 784.0,
+      "mask_pixels": 627,
+      "mean_rgb": [
+        203.33811950683594,
+        78.67144775390625,
+        79.22328186035156
+      ],
+      "metadata": {
+        "raw_index": 0,
+        "depth_validation": {
+          "depth_mask_pixels": 627,
+          "depth_valid_pixels": 627,
+          "depth_valid_ratio": 1.0,
+          "depth_cleaned": true,
+          "depth_clean_pixels": 627,
+          "accepted": true,
+          "raw_depth_median_m": 0.5450000166893005,
+          "raw_depth_iqr90_10_m": 0.0
+        },
+        "world_xyz_stats": {
+          "source": "mask",
+          "count": 627,
+          "q05_m": [
+            -0.024400698207318782,
+            -0.17361004650592804,
+            0.7790932297706604
+          ],
+          "median_m": [
+            0.0005641134921461344,
+            -0.15058839321136475,
+            0.779533326625824
+          ],
+          "q95_m": [
+            0.023585191182792186,
+            -0.12462085485458374,
+            0.7799444198608398
+          ],
+          "z_extent_m": 0.0008511900901794212
+        },
+        "candidate_vlm_refinement": {
+          "candidate_index": 2,
+          "label": "red button",
+          "model": "qwen3.5:27b",
+          "seconds": 14.183605305996025,
+          "accepted": true
+        },
+        "_svlr_assigned_class": "red button"
+      },
+      "world_xyz_stats": {
+        "source": "mask",
+        "count": 627,
+        "q05_m": [
+          -0.024400698207318782,
+          -0.17361004650592804,
+          0.7790932297706604
+        ],
+        "median_m": [
+          0.0005641134921461344,
+          -0.15058839321136475,
+          0.779533326625824
+        ],
+        "q95_m": [
+          0.023585191182792186,
+          -0.12462085485458374,
+          0.7799444198608398
+        ],
+        "z_extent_m": 0.0008511900901794212
+      },
+      "spatial_alias": "middle red button"
+    }
+  },
+  {
+    "name": "red_button_3",
+    "base_name": "red button",
+    "source_name": "red button",
+    "backend": "grounded-sam-2",
+    "prompt": "red button",
+    "label": "red button",
+    "score": 0.5534751415252686,
+    "bbox": [
+      215.0,
+      131.0,
+      245.0,
+      159.0
+    ],
+    "pixel": [
+      230,
+      144
+    ],
+    "distance_m": 0.5450000166893005,
+    "distance_valid": true,
+    "robot_xyz": [
+      0.14858905971050262,
+      -0.14777787029743195,
+      0.7793452143669128
+    ],
+    "mask_pixels": 678,
+    "scene_relations": [
+      {
+        "type": "right_of",
+        "target": "numbercard 6",
+        "distance_m": 0.1298
+      },
+      {
+        "type": "near",
+        "target": "red_button_2",
+        "distance_m": 0.148
+      },
+      {
+        "type": "right_of",
+        "target": "red_button_2",
+        "distance_m": 0.148
+      },
+      {
+        "type": "behind",
+        "target": "numbercard 1",
+        "distance_m": 0.2349
+      },
+      {
+        "type": "behind",
+        "target": "numbercard 6",
+        "distance_m": 0.2368
+      },
+      {
+        "type": "right_of",
+        "target": "numbercard 1",
+        "distance_m": 0.2958
+      },
+      {
+        "type": "right_of",
+        "target": "red_button_1",
+        "distance_m": 0.296
+      }
+    ],
+    "debug_metadata": {
+      "backend": "grounded-sam-2",
+      "source_id": "grounded-sam-2:numbercard. red button:3",
+      "prompt": "numbercard. red button",
+      "label": "red button",
+      "score": 0.5534751415252686,
+      "bbox": [
+        215.0,
+        131.0,
+        245.0,
+        159.0
+      ],
+      "center": [
+        229.5339233038348,
+        144.35693215339234
+      ],
+      "area": 840.0,
+      "mask_pixels": 678,
+      "mean_rgb": [
+        218.7064971923828,
+        84.07817077636719,
+        84.77581024169922
+      ],
+      "metadata": {
+        "raw_index": 3,
+        "depth_validation": {
+          "depth_mask_pixels": 678,
+          "depth_valid_pixels": 678,
+          "depth_valid_ratio": 1.0,
+          "depth_cleaned": true,
+          "depth_clean_pixels": 678,
+          "accepted": true,
+          "raw_depth_median_m": 0.5450000166893005,
+          "raw_depth_iqr90_10_m": 0.0009999871253967285
+        },
+        "world_xyz_stats": {
+          "source": "mask",
+          "count": 678,
+          "q05_m": [
+            0.12257393933832646,
+            -0.17378384992480278,
+            0.7742579191923141
+          ],
+          "median_m": [
+            0.1485597938299179,
+            -0.14780472218990326,
+            0.7794038951396942
+          ],
+          "q95_m": [
+            0.17357441931962966,
+            -0.12478092312812805,
+            0.7799474418163299
+          ],
+          "z_extent_m": 0.005689522624015786
+        },
+        "candidate_vlm_refinement": {
+          "candidate_index": 3,
+          "label": "red button",
+          "model": "qwen3.5:27b",
+          "seconds": 14.183605305996025,
+          "accepted": true
+        },
+        "_svlr_assigned_class": "red button"
+      },
+      "world_xyz_stats": {
+        "source": "mask",
+        "count": 678,
+        "q05_m": [
+          0.12257393933832646,
+          -0.17378384992480278,
+          0.7742579191923141
+        ],
+        "median_m": [
+          0.1485597938299179,
+          -0.14780472218990326,
+          0.7794038951396942
+        ],
+        "q95_m": [
+          0.17357441931962966,
+          -0.12478092312812805,
+          0.7799474418163299
+        ],
+        "z_extent_m": 0.005689522624015786
+      },
+      "spatial_alias": "right red button"
+    }
+  },
+  {
+    "name": "numbercard 6",
+    "base_name": "numbercard",
+    "source_name": "numbercard 6",
+    "backend": "grounded-sam-2",
+    "prompt": "numbercard",
+    "label": "numbercard",
+    "score": 0.5476152896881104,
+    "bbox": [
+      137.0,
+      0.0,
+      200.0,
+      78.0
+    ],
+    "pixel": [
+      168,
+      38
+    ],
+    "distance_m": 0.5820000171661377,
+    "distance_valid": true,
+    "robot_xyz": [
+      0.0187897477298975,
+      0.08900678157806396,
+      0.745554506778717
+    ],
+    "mask_pixels": 4891,
+    "scene_relations": [
+      {
+        "type": "left_of",
+        "target": "red_button_3",
+        "distance_m": 0.1298
+      },
+      {
+        "type": "right_of",
+        "target": "numbercard 1",
+        "distance_m": 0.166
+      },
+      {
+        "type": "right_of",
+        "target": "red_button_1",
+        "distance_m": 0.1662
+      },
+      {
+        "type": "in_front_of",
+        "target": "red_button_1",
+        "distance_m": 0.2365
+      },
+      {
+        "type": "in_front_of",
+        "target": "red_button_3",
+        "distance_m": 0.2368
+      },
+      {
+        "type": "in_front_of",
+        "target": "red_button_2",
+        "distance_m": 0.2396
+      }
+    ],
+    "debug_metadata": {
+      "backend": "grounded-sam-2",
+      "source_id": "grounded-sam-2:numbercard. red button:1",
+      "prompt": "numbercard. red button",
+      "label": "numbercard",
+      "score": 0.5476152896881104,
+      "bbox": [
+        137.0,
+        0.0,
+        200.0,
+        78.0
+      ],
+      "center": [
+        168.04293600490698,
+        38.36986301369863
+      ],
+      "area": 4914.0,
+      "mask_pixels": 4891,
+      "mean_rgb": [
+        148.65570068359375,
+        135.16969299316406,
+        115.4410171508789
+      ],
+      "metadata": {
+        "raw_index": 1,
+        "depth_validation": {
+          "depth_mask_pixels": 4891,
+          "depth_valid_pixels": 4891,
+          "depth_valid_ratio": 1.0,
+          "depth_cleaned": true,
+          "depth_clean_pixels": 4891,
+          "accepted": true,
+          "raw_depth_median_m": 0.5850000977516174,
+          "raw_depth_iqr90_10_m": 0.0059999823570251465
+        },
+        "world_xyz_stats": {
+          "source": "mask",
+          "count": 4891,
+          "q05_m": [
+            -0.04424629174172878,
+            0.008928004652261734,
+            0.7422832250595093
+          ],
+          "median_m": [
+            0.018804095685482025,
+            0.08793537318706512,
+            0.7429491877555847
+          ],
+          "q95_m": [
+            0.08184759318828583,
+            0.16895096004009247,
+            0.7480107545852661
+          ],
+          "z_extent_m": 0.005727529525756836,
+          "principal_axis_xy": [
+            0.00031380005342402105,
+            0.9999999507647619
+          ],
+          "principal_axis_anisotropy": 1.580522711147497
+        },
+        "candidate_vlm_refinement": {
+          "candidate_index": 4,
+          "label": "numbercard 6",
+          "model": "qwen3.5:27b",
+          "seconds": 14.183605305996025,
+          "accepted": true
+        },
+        "_svlr_assigned_class": "numbercard"
+      },
+      "world_xyz_stats": {
+        "source": "mask",
+        "count": 4891,
+        "q05_m": [
+          -0.04424629174172878,
+          0.008928004652261734,
+          0.7422832250595093
+        ],
+        "median_m": [
+          0.018804095685482025,
+          0.08793537318706512,
+          0.7429491877555847
+        ],
+        "q95_m": [
+          0.08184759318828583,
+          0.16895096004009247,
+          0.7480107545852661
+        ],
+        "z_extent_m": 0.005727529525756836,
+        "principal_axis_xy": [
+          0.00031380005342402105,
+          0.9999999507647619
+        ],
+        "principal_axis_anisotropy": 1.580522711147497
+      },
+      "spatial_alias": "right numbercard"
+    }
+  },
+  {
+    "name": "numbercard 1",
+    "base_name": "numbercard",
+    "source_name": "numbercard 1",
+    "backend": "grounded-sam-2",
+    "prompt": "numbercard",
+    "label": "numbercard",
+    "score": 0.4939463436603546,
+    "bbox": [
+      64.0,
+      0.0,
+      125.0,
+      78.0
+    ],
+    "pixel": [
+      94,
+      38
+    ],
+    "distance_m": 0.5820000171661377,
+    "distance_valid": true,
+    "robot_xyz": [
+      -0.14720188081264496,
+      0.08712196350097656,
+      0.7488194108009338
+    ],
+    "mask_pixels": 4658,
+    "scene_relations": [
+      {
+        "type": "left_of",
+        "target": "red_button_2",
+        "distance_m": 0.1478
+      },
+      {
+        "type": "left_of",
+        "target": "numbercard 6",
+        "distance_m": 0.166
+      },
+      {
+        "type": "in_front_of",
+        "target": "red_button_1",
+        "distance_m": 0.2346
+      },
+      {
+        "type": "in_front_of",
+        "target": "red_button_3",
+        "distance_m": 0.2349
+      },
+      {
+        "type": "in_front_of",
+        "target": "red_button_2",
+        "distance_m": 0.2377
+      },
+      {
+        "type": "left_of",
+        "target": "red_button_3",
+        "distance_m": 0.2958
+      }
+    ],
+    "debug_metadata": {
+      "backend": "grounded-sam-2",
+      "source_id": "grounded-sam-2:numbercard. red button:4",
+      "prompt": "numbercard. red button",
+      "label": "numbercard",
+      "score": 0.4939463436603546,
+      "bbox": [
+        64.0,
+        0.0,
+        125.0,
+        78.0
+      ],
+      "center": [
+        93.79476170030055,
+        38.56891369686561
+      ],
+      "area": 4758.0,
+      "mask_pixels": 4658,
+      "mean_rgb": [
+        171.51051330566406,
+        156.82310485839844,
+        136.21017456054688
+      ],
+      "metadata": {
+        "raw_index": 4,
+        "depth_validation": {
+          "depth_mask_pixels": 4658,
+          "depth_valid_pixels": 4658,
+          "depth_valid_ratio": 1.0,
+          "depth_cleaned": true,
+          "depth_clean_pixels": 4658,
+          "accepted": true,
+          "raw_depth_median_m": 0.5820000171661377,
+          "raw_depth_iqr90_10_m": 0.0030000805854797363
+        },
+        "world_xyz_stats": {
+          "source": "mask",
+          "count": 4658,
+          "q05_m": [
+            -0.20924342051148415,
+            0.008090399205684662,
+            0.7457929670810699
+          ],
+          "median_m": [
+            -0.14813297986984253,
+            0.08711302280426025,
+            0.7463410198688507
+          ],
+          "q95_m": [
+            -0.08725102841854096,
+            0.1661747470498085,
+            0.7486700236797332
+          ],
+          "z_extent_m": 0.00287705659866333,
+          "principal_axis_xy": [
+            0.0014888939229637586,
+            0.9999988915968288
+          ],
+          "principal_axis_anisotropy": 1.6744758179645185
+        },
+        "candidate_vlm_refinement": {
+          "candidate_index": 5,
+          "label": "numbercard 1",
+          "model": "qwen3.5:27b",
+          "seconds": 14.183605305996025,
+          "accepted": true
+        },
+        "_svlr_assigned_class": "numbercard"
+      },
+      "world_xyz_stats": {
+        "source": "mask",
+        "count": 4658,
+        "q05_m": [
+          -0.20924342051148415,
+          0.008090399205684662,
+          0.7457929670810699
+        ],
+        "median_m": [
+          -0.14813297986984253,
+          0.08711302280426025,
+          0.7463410198688507
+        ],
+        "q95_m": [
+          -0.08725102841854096,
+          0.1661747470498085,
+          0.7486700236797332
+        ],
+        "z_extent_m": 0.00287705659866333,
+        "principal_axis_xy": [
+          0.0014888939229637586,
+          0.9999988915968288
+        ],
+        "principal_axis_anisotropy": 1.6744758179645185
+      },
+      "spatial_alias": "left numbercard"
+    }
+  }
+]

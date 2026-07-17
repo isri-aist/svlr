@@ -1,0 +1,37 @@
+You are classifying 5 segmentation candidates using two images.
+
+Image 1 is the complete clean RGB scene. Image 2 contains exactly 5 candidate rows from top to bottom. In Image 2, every row uses the same image scale: the candidate keeps its original color and its surrounding context is desaturated. Name only the colored candidate in each row and return exactly 5 labels in row order.
+
+An earlier full-scene visual inventory produced this fallible observation:
+["left numbercard 6", "right numbercard 3", "left red button", "middle red button", "right red button"]
+
+Treat that inventory only as a noisy visual observation from Image 1, never as a required output multiset. If it assigns different base categories to candidates that are equivalent in color, outline, material, and original footprint dimensions, that part of the inventory is internally inconsistent and must be ignored.
+
+The following observations come directly from the two-dimensional segmentation masks. Footprint dimensions are in original-image pixels. "contains_rows" means that the exact visible mask of a nearer candidate was removed from a larger candidate; it does not assign a semantic category:
+row 1: bbox_width_px=30.0, bbox_height_px=29.0, contains_rows=none, contained_in_rows=none
+row 2: bbox_width_px=63.0, bbox_height_px=77.0, contains_rows=none, contained_in_rows=none
+row 3: bbox_width_px=30.0, bbox_height_px=29.0, contains_rows=none, contained_in_rows=none
+row 4: bbox_width_px=58.0, bbox_height_px=77.0, contains_rows=none, contained_in_rows=none
+row 5: bbox_width_px=28.0, bbox_height_px=28.0, contains_rows=none, contained_in_rows=none
+
+Resolve categories from the two images and mask structure:
+
+- When a compact candidate is contained in a distinctly larger candidate and Image 1 shows the compact object resting on the larger region, they are two separate physical objects. The larger receiving region is a support such as a pad or mat; the compact solid object is a cube when it has the corresponding block shape.
+- Apply the same base category to candidates with the same color, outline, material, and original footprint dimensions, even when one support is partially occluded by an object resting on it.
+- Never let the earlier inventory force different categories for such equivalent candidates.
+- A segmentation mask can retain only the visible top face of a solid object, so apparent flatness of an isolated compact region is not enough to call it a support.
+
+Category descriptions:
+
+- cube: a compact solid colored block, including a square top face of a block resting on another object.
+- pad: a wider rigid flat colored support on which a compact object can rest.
+- mat: a broad thin flexible colored sheet-like support.
+- red button: a circular red push control.
+- breadbasket: a tan shallow rectangular tray with a raised rim.
+- numbercard: a tan card with one large printed digit; preserve the digit.
+
+Every cube, pad, or mat must retain its dominant visible color. Allowed color words: red, blue, green, yellow, purple, orange, black, white, gray, brown, pink, cyan, magenta. Use "none" only for background, table, shadow, or an unusable fragment.
+
+Allowed base categories: plasticbox, breadbasket, pad, mat, cover, numbercard, red button, check_button, shelf, toycar, mouse, stapler, bell, box, lamp, switch, battery_slot_gauge, battery, cube, vis_box, none.
+
+Reply only with one JSON object whose key is "objects" and whose value contains exactly 5 strings.

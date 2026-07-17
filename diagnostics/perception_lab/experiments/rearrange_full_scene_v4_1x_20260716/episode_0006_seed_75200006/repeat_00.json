@@ -1,0 +1,23 @@
+{
+  "episode": "episode_0006_seed_75200006",
+  "repeat": 0,
+  "model": "qwen3.5:27b",
+  "initial_inventory": [
+    "red button",
+    "red cube",
+    "blue pad",
+    "red pad",
+    "blue pad"
+  ],
+  "candidate_count": 5,
+  "labels": [
+    "red button",
+    "pad",
+    "cube",
+    "cube",
+    "cube"
+  ],
+  "valid": true,
+  "elapsed_seconds": 16.43090359499911,
+  "raw": "{\n\"objects\": [\n\"red button\",\n\"pad\",\n\"cube\",\n\"cube\",\n\"cube\"\n]}"
+}

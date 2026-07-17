@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import time
 import warnings
@@ -49,9 +50,11 @@ class SVLR:
         self.camera_world_xyz_image_m = None
         self.camera_control_metadata = {}
         self.action_progress = ""
+        self.demo = None
         self.perception_debug = []
         self.depth_temporal_window = 5
         self._depth_history = []
+        self.session_episode_id = 0
         self.debug_rgbd_perception = bool(getattr(self.args, "debug_rgbd_perception", False))
 
         self.simulation_mode = False
@@ -259,11 +262,54 @@ class SVLR:
                 self.user_prompt, self.objects_found
             )
         else:
-            self.controller.action_run(self.llm_output, self.objects_found)
+            self.controller.action_run(
+                self.llm_output,
+                self.objects_found,
+                user_instruction=self.user_prompt,
+            )
 
-        self.robot_controller.language_pipeline_has_run = True
-        print("LLM processing done")
+        action_size, _ = self.controller.action_counter()
+        self.robot_controller.language_pipeline_has_run = bool(action_size > 0)
+        if action_size > 0:
+            print("LLM processing done")
+        else:
+            print("LLM processing produced no executable actions")
         return self.llm_output, self.controller.get_readable_actions()
+
+    def continue_llm_command(self, prompt):
+        """Generate another memory-aware action batch without rerunning the VLM."""
+        if not self.robot_controller.robot_is_idle:
+            return {"ok": False, "reason": "robot_busy"}
+        if not self.objects_found:
+            return {"ok": False, "reason": "no_perception_objects"}
+
+        # The last completed batch has already been committed to WorldMemory.
+        # Bring the retained entities to those robot-side poses so pick geometry
+        # is current even though this continuation deliberately avoids another
+        # expensive VLM call.
+        self.controller.sync_environment_positions_from_memory(self.objects_found)
+        self.robot_controller.perception_pipeline_has_run = True
+        self.last_user_prompt = ""
+        llm_output, readable_actions = self.process_llm_command(prompt)
+        action_size, _ = self.controller.action_counter()
+        return {
+            "ok": bool(action_size > 0),
+            "reason": "actions_generated" if action_size > 0 else "plan_rejected",
+            "action_size": int(action_size),
+            "llm_output": llm_output,
+            "actions": readable_actions,
+        }
+
+    def continuation_status(self):
+        """Read-only synchronization state for the RMBench conditional driver."""
+        return {
+            "robot_idle": bool(self.robot_controller.robot_is_idle),
+            "actions_finished": bool(self.controller.all_actions_finished()),
+            "language_pipeline_active": bool(
+                self.robot_controller.language_pipeline_has_run
+            ),
+            "perception_objects": len(self.objects_found),
+        }
 
     def process_by_pass_llm_command(self, prompt):
         self.user_prompt = prompt
@@ -273,6 +319,111 @@ class SVLR:
         self.final_action = self.controller.get_actions()
         self.robot_controller.language_pipeline_has_run = True
         return self.llm_output, self.controller.get_readable_actions()
+
+    def _reset_session_state(self, reason: str = "manual"):
+        """Reset all per-episode SVLR state without restarting Gradio."""
+        self.session_episode_id += 1
+        print(
+            f"Resetting SVLR session state "
+            f"(episode_id={self.session_episode_id}, reason={reason})"
+        )
+        self.robot_controller.language_pipeline_has_run = False
+        self.robot_controller.robot_is_idle = True
+        self.robot_controller.end_action_received = False
+        self.robot_controller.final_action = None
+        self.controller.reset_session()
+
+        self.user_prompt = ""
+        self.last_user_prompt = ""
+        self.llm_output = ""
+        self.final_action = []
+        self.last_final_action = {}
+        self.vlm_output = ""
+        self.objects_found = []
+        self.frame_with_masks_and_centers = None
+        self.action_progress = ""
+        self.perception_debug = []
+        self._depth_history = []
+
+        self.robot_controller.user_prompt = ""
+        self.robot_controller.language_pipeline_has_run = False
+        self.robot_controller.perception_pipeline_has_run = False
+        self.robot_controller.end_action_received = False
+        self.robot_controller.robot_is_idle = True
+        self.robot_controller.robot_searching_for_entity = False
+        self.robot_controller.entity_to_find = None
+        self.robot_controller.counter_try_to_find_entity = 0
+        self.robot_controller.objects_found = []
+        self.robot_controller.final_action = None
+        self.robot_controller.action_size = 0
+        self.robot_controller.action_counter = 0
+        self.robot_controller.action_progress = ""
+        self.robot_controller.user_entered_prompt = False
+
+    def reset_session(self):
+        """Safe UI reset: refuse while a visible robot/perception action is busy."""
+        if self.perception_pipeline_is_running:
+            print("Reset requested while perception is running; ignoring")
+            return (
+                self.get_robot_state(),
+                self.llm_output,
+                self.controller.get_readable_actions(),
+                self.vlm_output,
+                self.objects_found,
+                self._current_perception_display_frame(),
+                self.perception_debug,
+            )
+        if (
+            not self.robot_controller.robot_is_idle
+            and not self.controller.all_actions_finished()
+        ):
+            print("Reset requested while robot is busy; ignoring")
+            return (
+                self.get_robot_state(),
+                self.llm_output,
+                self.controller.get_readable_actions(),
+                self.vlm_output,
+                self.objects_found,
+                self._current_perception_display_frame(),
+                self.perception_debug,
+            )
+
+        self._reset_session_state(reason="ui")
+        return "SVLR session reset", "", "", "", "", None, []
+
+    def reset_episode(self):
+        """RMBench API reset: clear stale per-episode state before new perception."""
+        if self.perception_pipeline_is_running:
+            print("Episode reset requested while perception is running; retry later")
+            return {
+                "ok": False,
+                "episode_id": self.session_episode_id,
+                "reason": "perception_running",
+            }
+
+        self._reset_session_state(reason="rmbench")
+        return {
+            "ok": True,
+            "episode_id": self.session_episode_id,
+            "reason": "reset",
+        }
+
+    def configure_perception_labo(self, enabled=False, context_json=""):
+        """Configure exact per-episode perception capture for RMBench."""
+        try:
+            context = json.loads(str(context_json or "{}"))
+            if not isinstance(context, dict):
+                raise ValueError("context_json must decode to an object")
+            return self.controller.perception.configure_labo_capture(
+                bool(enabled), context
+            )
+        except Exception as exc:
+            print(f"[perception lab] configuration failed: {exc}")
+            return {
+                "ok": False,
+                "enabled": bool(enabled),
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
 
     def _refresh_camera_frame_once(self, timeout_sec: float | None = None) -> bool:
         """Fetch one frame explicitly before a programmatic VLM call.
@@ -613,6 +764,7 @@ class SVLR:
                         label="System Final Command", interactive=False, lines=3
                     )
                     gr.Markdown("### 🤖 Robot Control")
+                    reset_session_button = gr.Button("Reset Session")
                     self.robot_state = gr.Textbox(
                         label="robot action state",
                         interactive=False,
@@ -661,19 +813,50 @@ class SVLR:
                 outputs=[llm_output, final_command],
                 show_progress=True,
             )
+            reset_session_button.click(
+                fn=self.reset_session,
+                inputs=None,
+                outputs=[
+                    self.robot_state,
+                    llm_output,
+                    final_command,
+                    vlm_output,
+                    env_objects,
+                    perception_overlay_display,
+                    perception_debug_display,
+                ],
+                api_name="reset_session",
+                show_progress=True,
+            )
 
             # The visible Gradio button updates both text outputs and the image
             # component, so bbox/mask overlays appear immediately after VLM.
             # A hidden event preserves the original /process_vlm API used by
             # RMBench's gradio_client driver, which expects only two outputs.
             api_vlm_button = gr.Button(visible=False)
+            api_reset_episode_button = gr.Button(visible=False)
+            api_configure_labo_button = gr.Button(visible=False)
+            api_continue_llm_button = gr.Button(visible=False)
+            api_continuation_status_button = gr.Button(visible=False)
+            api_continue_llm_prompt = gr.Textbox(visible=False)
+            reset_episode_status = gr.JSON(visible=False)
+            configure_labo_enabled = gr.Checkbox(value=False, visible=False)
+            configure_labo_context = gr.Textbox(value="", visible=False)
+            configure_labo_status = gr.JSON(visible=False)
+            continue_llm_status = gr.JSON(visible=False)
+            continuation_sync_status = gr.JSON(visible=False)
             # Do not write perception overlays into the live streaming camera widget:
             # Gradio's demo.load generator refreshes that widget continuously and can
             # immediately overwrite click outputs. Use a dedicated static overlay widget.
             run_vlm_button.click(
                 fn=self.process_vlm_for_display_rgb,
                 inputs=None,
-                outputs=[vlm_output, env_objects, perception_overlay_display, perception_debug_display],
+                outputs=[
+                    vlm_output,
+                    env_objects,
+                    perception_overlay_display,
+                    perception_debug_display,
+                ],
                 show_progress=True,
             )
             api_vlm_button.click(
@@ -683,6 +866,34 @@ class SVLR:
                 api_name="process_vlm",
                 show_progress=True,
             )
+            api_reset_episode_button.click(
+                fn=self.reset_episode,
+                inputs=None,
+                outputs=[reset_episode_status],
+                api_name="reset_episode",
+                show_progress=False,
+            )
+            api_configure_labo_button.click(
+                fn=self.configure_perception_labo,
+                inputs=[configure_labo_enabled, configure_labo_context],
+                outputs=[configure_labo_status],
+                api_name="configure_perception_labo",
+                show_progress=False,
+            )
+            api_continue_llm_button.click(
+                fn=self.continue_llm_command,
+                inputs=[api_continue_llm_prompt],
+                outputs=[continue_llm_status],
+                api_name="continue_llm_command",
+                show_progress=True,
+            )
+            api_continuation_status_button.click(
+                fn=self.continuation_status,
+                inputs=None,
+                outputs=[continuation_sync_status],
+                api_name="continuation_status",
+                show_progress=False,
+            )
             # timer = gr.Timer(0.5, True, True)
             # demo.load(fn=self.get_robot_state, inputs=None, outputs=self.robot_state, every=timer)
             # Stream camera
@@ -691,11 +902,26 @@ class SVLR:
             else:
                 demo.load(self.generate_rgb_frames, None, video_display)
 
-        demo.launch(prevent_thread_lock=True)
+        self.demo = demo
+        demo.launch(
+            server_name=self.args.gradio_server_name,
+            server_port=self.args.gradio_port,
+            prevent_thread_lock=True,
+        )
 
     def run(self):
         print("Starting SVLR...")
-        self.robot_controller.control()
+        try:
+            self.robot_controller.control()
+        finally:
+            demo = self.demo
+            self.demo = None
+            if demo is not None:
+                try:
+                    demo.close()
+                    print("Gradio interface shut down.")
+                except Exception as exc:
+                    print(f"Gradio shutdown warning: {exc}")
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -788,8 +1014,19 @@ def parser_args():
     parser.add_argument(
         "--llm_temperature",
         type=float,
-        default=0.1,
-        help="LLM temperature: float between 0.1 and 1.0",
+        default=0.0,
+        help="LLM temperature: float between 0.0 and 1.0",
+    )
+    parser.add_argument(
+        "--llm_thinking",
+        "--llm-thinking",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_LLM_THINKING", False),
+        help=(
+            "Enable Ollama LLM thinking/reasoning when supported. "
+            "Use --no-llm_thinking, --no-llm-thinking, or "
+            "SVLR_LLM_THINKING=0 to disable it for faster responses."
+        ),
     )
     parser.add_argument(
         "--llm_is_chat", action="store_true", help="The LLM is a Chat model"
@@ -878,6 +1115,18 @@ def parser_args():
     )
     parser.add_argument("--port", type=int, default=65500, help="Robot server port")
     parser.add_argument(
+        "--gradio-server-name",
+        type=str,
+        default=os.environ.get("SVLR_GRADIO_SERVER_NAME", "127.0.0.1"),
+        help="Address used by the SVLR Gradio API server.",
+    )
+    parser.add_argument(
+        "--gradio-port",
+        type=int,
+        default=int(os.environ.get("SVLR_GRADIO_PORT", "7860")),
+        help="Port used by the SVLR Gradio API server.",
+    )
+    parser.add_argument(
         "--disable-startup-init-pose",
         action="store_true",
         help="Disable sending the configured robot init_pose when SVLR starts.",
@@ -900,6 +1149,24 @@ def parser_args():
         help="Directory where the exact VLM and segmentation input images are saved.",
     )
     parser.add_argument(
+        "--perception-labo-dir",
+        type=str,
+        default=os.environ.get(
+            "SVLR_PERCEPTION_LABO_DIR",
+            str(
+                os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "diagnostics",
+                    "perception_lab",
+                )
+            ),
+        ),
+        help=(
+            "Root directory for opt-in per-episode RMBench perception captures. "
+            "Capture is enabled remotely by RMBench --save_image_labo."
+        ),
+    )
+    parser.add_argument(
         "--segmentation-use-vlm-image",
         action=argparse.BooleanOptionalAction,
         default=_env_flag("SVLR_SEGMENTATION_USE_VLM_IMAGE", False),
@@ -908,6 +1175,65 @@ def parser_args():
             "This is useful when RMBench has a cleaner VLM render than the "
             "default RGB-D render; keep it off for real-robot runs unless the "
             "two camera images are known to share the same geometry."
+        ),
+    )
+    parser.add_argument(
+        "--enable-candidate-vlm-refinement",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_ENABLE_CANDIDATE_VLM_REFINEMENT", False),
+        help=(
+            "Classify every deduplicated text-grounded mask with one global "
+            "batch VLM pass before creating executable entities."
+        ),
+    )
+    parser.add_argument(
+        "--candidate-grounding-query-mode",
+        choices=["separate", "combined"],
+        default=os.environ.get("SVLR_CANDIDATE_GROUNDING_QUERY_MODE", "separate"),
+        help=(
+            "Evaluate Grounding-DINO query variants separately or as one "
+            "period-delimited category prompt."
+        ),
+    )
+    parser.add_argument(
+        "--candidate-refinement-prompt-file",
+        type=str,
+        default=os.environ.get("SVLR_CANDIDATE_REFINEMENT_PROMPT_FILE", ""),
+        help="Global prompt used by the candidate-region batch VLM.",
+    )
+    parser.add_argument(
+        "--candidate-context-prompt-file",
+        type=str,
+        default=os.environ.get("SVLR_CANDIDATE_CONTEXT_PROMPT_FILE", ""),
+        help=(
+            "Global prompt used to classify the same candidate rows with the "
+            "complete RGB scene and a common-scale contextual sheet."
+        ),
+    )
+    parser.add_argument(
+        "--candidate-audit-prompt-file",
+        type=str,
+        default=os.environ.get("SVLR_CANDIDATE_AUDIT_PROMPT_FILE", ""),
+        help=(
+            "Global prompt used to arbitrate aligned isolated and contextual "
+            "candidate classifications."
+        ),
+    )
+    parser.add_argument(
+        "--candidate-refinement-crop-long-side",
+        type=int,
+        default=int(
+            os.environ.get("SVLR_CANDIDATE_REFINEMENT_CROP_LONG_SIDE", "256")
+        ),
+        help="Long-side resolution of each masked candidate row.",
+    )
+    parser.add_argument(
+        "--separate-nested-candidates",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_SEPARATE_NESTED_CANDIDATES", False),
+        help=(
+            "Remove independently proposed inner instance masks from enclosing "
+            "candidate masks using only proposal geometry."
         ),
     )
     parser.add_argument(

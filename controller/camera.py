@@ -293,7 +293,6 @@ class RemoteRGBDFrameSource:
             response = self.session.get(f"{self.base_url}{self.endpoint}", timeout=self.timeout)
             response.raise_for_status()
             data = response.json()
-            self._last_http_read_time = time.time()
 
             if data.get("ok") is False:
                 raise RuntimeError(str(data.get("detail") or "remote RGB-D server returned ok=false"))
@@ -320,6 +319,17 @@ class RemoteRGBDFrameSource:
                 control_metadata=data.get("control_metadata") or {},
                 camera_name=data.get("camera_name") or "remote_rgbd",
             )
+            if bool(data.get("placeholder")):
+                # RMBench intentionally serves a black bootstrap frame before
+                # its first scene observation. It is transport-valid but must
+                # never become the min-interval cache entry used by an explicit
+                # VLM refresh after the scene has been published. Keep polling
+                # immediately; if a real prior frame exists, expose that rather
+                # than replacing it with the placeholder.
+                self._last_http_read_time = 0.0
+                return self._last_frame or frame
+
+            self._last_http_read_time = time.time()
             self._last_frame = frame
             return frame
 

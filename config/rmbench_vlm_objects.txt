@@ -1,5 +1,7 @@
 plasticbox
 breadbasket
+pad
+mat
 cover
 numbercard
 red button

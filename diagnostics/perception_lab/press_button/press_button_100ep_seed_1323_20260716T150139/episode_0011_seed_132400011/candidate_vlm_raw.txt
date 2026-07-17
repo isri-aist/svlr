@@ -1,0 +1,9 @@
+{
+  "objects": [
+    "red button",
+    "numbercard 6",
+    "red button",
+    "red button",
+    "numbercard 1"
+  ]
+}

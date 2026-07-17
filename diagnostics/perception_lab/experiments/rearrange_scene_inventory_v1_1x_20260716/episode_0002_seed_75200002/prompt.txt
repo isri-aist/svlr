@@ -1,0 +1,18 @@
+Inspect the complete clean RGB scene and list every visible physical tabletop object exactly once per instance.
+
+Use only these base categories: plasticbox, breadbasket, pad, mat, cover, numbercard, red button, check_button, shelf, toycar, mouse, stapler, bell, box, lamp, switch, battery_slot_gauge, battery, cube, vis_box.
+
+Global visual rules:
+
+- cube: a compact solid colored block. From an overhead view, its visible region may be mostly a square top face, but it remains a separate object when it rests on or overlaps a broader support.
+- pad: a wider rigid flat colored support.
+- mat: a broad thin flexible colored sheet-like support.
+- A compact colored square resting on a wider colored square represents two objects: list the compact object and the wider support separately.
+- Compare repeated instances across the full scene. Objects with the same shape, dimensions, material, and color must use the same base category even when one is partially occluded by another object.
+- red button: a circular red push control, never a square block.
+- numbercard: a tan card with one large printed digit; preserve the printed digit.
+- breadbasket: a tan shallow rectangular tray with a raised rim.
+
+Preserve the dominant visible color for every cube, pad, and mat, using labels such as "red cube" or "blue pad". Allowed color words: red, blue, green, yellow, purple, orange, black, white, gray, brown, pink, cyan, magenta.
+
+Do not report the table, robot, background, shadows, or hidden objects. Do not use left/right words in the object labels. Return only one JSON object with key "objects" whose value is the list of visible instances.

@@ -30,16 +30,22 @@ class PromptGenerator:
             environment_description_list
         )
         self.environment_prompt = f"Environment Description:\n{environment_description}"
+        observed_attributes_prompt = self._observed_attributes_to_prompt(
+            environment_description_list
+        )
         self.scene_graph_prompt = self._scene_graph_to_prompt(environment_description_list)
         self.memory_prompt = self.world_memory.to_prompt(environment_description_list)
 
         memory_rules = (
             "Memory usage rules:\n"
             "- Use World memory JSON only as context for reasoning over previously seen objects and past successful actions.\n"
+            "- completed_action_history lists only action batches acknowledged by the robot; current_arrangement maps each object to the initial-position slot it occupies now; checked_arrangements lists configurations already followed by the requested check action; unchecked_neighbor_arrangements lists untested final mappings reachable by one exchange. Do not repeat either a checked arrangement or a rejected plan.\n"
             "- Robot action parameters must still use executable object names from the current scene.\n"
-            "- If objects have instance names such as cube_1 or cube_2, use those exact names in the action parameters.\n"
+            "- When an object lists action_alias, use that alias in action parameters for spatial requests. The runtime resolves it to the internal instance.\n"
+            "- Numeric instance suffixes are opaque identity keys and never encode left, middle, right, top, or bottom.\n"
+            "- If repeated objects have no action_alias, use their exact executable instance names in action parameters.\n"
             "- Do not output generic names such as cube when cube_1/cube_2 are listed.\n"
-            "- You may use a symbolic destination only when needed and only as '<object name> initial position', '<object name> previous position', '<object name> current position', or '<object name> final position'.\n"
+            "- You may use a symbolic destination only when needed: an observed '<subregion> of <object name>' listed in Environment Description, or '<object name> initial position', '<object name> previous position', '<object name> current position', or '<object name> final position'.\n"
             "- Do not use symbolic positions as the object to pick; use the executable object name.\n"
             "- Do not output hidden/invisible objects as objects to pick or press.\n"
             "- Output the same robot action JSON format as before."
@@ -49,38 +55,92 @@ class PromptGenerator:
             "Planning rules:\n"
             "- Output only actions from the listed robot actions; never invent actions such as swap, exchange, move, put, or pick.\n"
             "- Use action name pick_and_place exactly when the robot must move an object to a destination.\n"
+            "- Use action name pick_up exactly when the robot must grasp, lift, and keep holding an object without placing or releasing it.\n"
+            "- When a command first identifies a reference object on one support and then asks for the corresponding object elsewhere, choose the visible same-category instance at the requested location, not the reference instance on its support.\n"
             "- Resolve user words such as block/item/object to the best matching visible object names from Environment Description.\n"
+            "- Resolve block as a raised cube, never a pad/mat. Resolve lid/cover/container to a visible cover; if its visual category is imperfect, prefer a large tan/brown rimmed or hollow object labeled breadbasket/plasticbox/pad over a small colored cube.\n"
+            "- Resolve requested spatial roles only from observed action_alias or image geometry, never from numeric instance suffixes.\n"
+            "- When the command refers to all objects or a plural category, include every matching visible instance even if a support relation is absent.\n"
             "- For multi-step plans, reason that each pick_and_place changes that object's current position for later actions in the same JSON array.\n"
+            "- Bind every relational role before planning and preserve that binding across all steps: when same-category objects contrast and exactly one has supported_by, 'on/started on a support' selects that supported object, while 'between supports' selects the other object explicitly listed as not supported_by any visible support. A later 'the other object' selects the opposite binding; never swap the two roles.\n"
+            "- If an earlier step moves an object away from a described space/location and a later step places another object into that vacated space, use '<first moved object> initial position' as the destination.\n"
+            "- To uncover/reveal after earlier cover placements, first map each covered target to the covering object used on it. Then follow the requested target sequence exactly: for each target, move its mapped covering object to '<covering object> initial position'. Never reorder by covering-object suffix.\n"
+            "- If a destination is the center/middle of a visible group, use one symbolic destination string 'center of the <count> <shared visible label>'; do not place the object on every group member.\n"
+            "- When the command says return/put back to an original or initial position, use '<moved object> initial position' for every moved object, not a support.\n"
+            "- For an observed integer repetition count N, emit exactly N repeated action objects: N=0 omits that target entirely (never emit one), N=1 emits one, and larger N emits N.\n"
+            "- Respect destination capacity: for a small single-object support, complete one object's requested placement and return before placing the next object there; only accumulate objects on a destination visibly large enough.\n"
+            "- When a destination lists visible subregions, place multiple requested objects in distinct subregions; distribute two objects across the two outermost available subregions. Use the exact '<subregion> of <object name>' strings listed in Environment Description.\n"
+            "- When and only when the command explicitly requires objects in different or opposite orientations, append ' with reversed orientation' to exactly one subregion destination; the other placement remains aligned with the observed subregion.\n"
             "- To swap or exchange two movable objects, decompose it into pick_and_place actions.\n"
-            "- For swap/exchange, use Scene graph supported_by as each object's original location and a Scene graph free object as the temporary buffer.\n"
-            "- If supported_by/free facts exist, do not infer support or free space from weak relations such as near, left_of, right_of, above, or below.\n"
-            "- If no supported_by/free facts identify a safe temporary destination, output [] rather than guessing."
+            "- For a first swap/exchange, preserve both occupied slots with '<object> initial position'. First move object A to a safe temporary destination, move object B to A's occupied slot, then move A to B's occupied slot.\n"
+            "- For every continuation exchange, read SLOT_A=current_arrangement[A] and SLOT_B=current_arrangement[B] before planning. Emit A to the temporary destination, B to the exact SLOT_A string, then A to the exact SLOT_B string. A's occupied slot can be named after a different object; never substitute 'A initial position' unless current_arrangement[A] says exactly that.\n"
+            "- When unchecked_neighbor_arrangements is non-empty, choose one listed mapping exactly. The two objects whose slot values differ between current_arrangement and that mapping are A and B; exchange those two objects and make the final slot mapping equal the chosen mapping.\n"
+            "- Prefer a Scene graph free support/object as the temporary destination. If the movable objects rest directly on the workspace and no free support/object exists, use the exact symbolic destination 'free workspace position'; its collision-free coordinates are computed from observed geometry.\n"
+            "- A movable object that belongs to the arrangement being changed is never a safe temporary destination: stacking on it changes or obstructs that arrangement. Use a free support or 'free workspace position' instead.\n"
+            "- If the command explicitly says to keep trying/rearranging until success but gives no visually observable target arrangement, output exactly one new arrangement-and-check attempt in this call. Choose a configuration from unchecked_neighbor_arrangements when available, then emit the command's requested check/press action. The runtime will invoke the same LLM again with updated memory if success has not occurred. Use current_arrangement as the authoritative current slot mapping and decompose every exchange into executable pick_and_place actions with the safe temporary destination."
         )
 
-        swap_example = (
-            "Example swap plan format only:\n"
-            "If object_1 supported_by surface_1, object_2 supported_by surface_2, and surface_3 free, output:\n"
-            "[\n"
-            '  {"action": "pick_and_place", "parameters": ["object_1", "surface_3"]},\n'
-            '  {"action": "pick_and_place", "parameters": ["object_2", "surface_1"]},\n'
-            '  {"action": "pick_and_place", "parameters": ["object_1", "surface_2"]}\n'
-            "]"
-        )
+        if observed_attributes_prompt:
+            planning_rules += (
+                "\n- When a command depends on an observed attribute, first resolve "
+                "the referenced source object, read the attribute from that exact "
+                "object, preserve the source→value→target binding, and only then "
+                "expand repeated actions."
+            )
 
-        prompt = "\n\n".join(
+        prompt_sections = [self.environment_prompt]
+        if observed_attributes_prompt:
+            prompt_sections.append(observed_attributes_prompt)
+        prompt_sections.extend(
             [
-                self.environment_prompt,
                 self.scene_graph_prompt,
                 self.memory_prompt,
                 memory_rules,
                 planning_rules,
-                swap_example,
                 self.robot_prompt,
                 self.user_command,
                 "Solution:",
             ]
         )
+        prompt = "\n\n".join(prompt_sections)
         return prompt
+
+    @staticmethod
+    def _observed_attributes_to_prompt(
+        environment_description_list: List[Entity],
+    ) -> str:
+        attributed_entities = []
+        for entity in environment_description_list or []:
+            attributes = getattr(entity, "observed_attributes", None) or {}
+            if attributes:
+                attributed_entities.append((entity, attributes))
+
+        def attribute_order(item):
+            entity = item[0]
+            pixel_pos = getattr(entity, "pixel_pos", None)
+            try:
+                image_x = float(pixel_pos[0])
+            except (TypeError, ValueError, IndexError):
+                image_x = float("inf")
+            return (
+                str(getattr(entity, "base_name", "") or entity.name),
+                image_x,
+                str(entity.name),
+            )
+
+        object_blocks = []
+        for entity, attributes in sorted(attributed_entities, key=attribute_order):
+            block = [f"- executable_name: {entity.name}"]
+            spatial_alias = getattr(entity, "debug_metadata", {}).get("spatial_alias")
+            if spatial_alias:
+                block.append(f"  action_alias: {spatial_alias}")
+            for attribute_name, value in sorted(attributes.items()):
+                block.append(f"  {attribute_name}: {value}")
+            object_blocks.append("\n".join(block))
+
+        if not object_blocks:
+            return ""
+        return "Observed object attributes:\n" + "\n".join(object_blocks)
 
     @staticmethod
     def _environment_description_to_prompt(environment_description_list: List[Entity]) -> str:
@@ -88,21 +148,60 @@ class PromptGenerator:
             return "None"
 
         lines = []
+        x_order_groups = {}
         for entity in environment_description_list:
             if hasattr(entity, "prompt_description"):
                 lines.append(f"- {entity.prompt_description}")
             else:
                 lines.append(f"- {entity.name}")
+            spatial_alias = getattr(entity, "debug_metadata", {}).get("spatial_alias")
+            if spatial_alias:
+                lines.append(f"  action_alias: {spatial_alias}")
+            subregions = getattr(entity, "debug_metadata", {}).get(
+                "destination_subregions", []
+            )
+            executable_subregions = [
+                f"{item.get('label')} of {entity.name}"
+                for item in subregions
+                if isinstance(item, dict) and item.get("label")
+            ]
+            if executable_subregions:
+                lines.append(
+                    "  visible destination subregions: "
+                    + "; ".join(executable_subregions)
+                )
+            pixel_pos = getattr(entity, "pixel_pos", None)
+            if pixel_pos is None:
+                continue
+            try:
+                image_x = float(pixel_pos[0])
+            except (TypeError, ValueError, IndexError):
+                continue
+            category = getattr(entity, "base_name", None) or entity.name
+            order_name = spatial_alias or entity.name
+            x_order_groups.setdefault(str(category), []).append((image_x, order_name))
+
+        order_lines = []
+        for category, entries in sorted(x_order_groups.items()):
+            if len(entries) < 2:
+                continue
+            ordered_names = [name for _, name in sorted(entries)]
+            order_lines.append(f"- {category}: " + " -> ".join(ordered_names))
+        if order_lines:
+            lines.extend(["", "Image x-order by category (left to right):", *order_lines])
         return "\n" + "\n".join(lines)
 
     @staticmethod
     def _scene_graph_to_prompt(environment_description_list: List[Entity]) -> str:
         strong_lines = []
-        weak_lines = []
+        supported_names = set()
+        groups = {}
         for entity in environment_description_list or []:
             source_name = getattr(entity, "name", "")
             if not source_name:
                 continue
+            base_name = str(getattr(entity, "base_name", "") or source_name)
+            groups.setdefault(base_name, []).append(source_name)
             for rel in getattr(entity, "scene_relations", []) or []:
                 rel_type = rel.get("type")
                 target = rel.get("target")
@@ -112,21 +211,27 @@ class PromptGenerator:
                     strong_lines.append(f"- {source_name} free")
                 elif rel_type in {"supported_by", "supports"} and target:
                     strong_lines.append(f"- {source_name} {rel_type} {target}")
-                elif target:
-                    weak_lines.append(f"- {source_name} {rel_type} {target}")
+                    if rel_type == "supported_by":
+                        supported_names.add(source_name)
 
-        if not strong_lines and not weak_lines:
+        # Make a contrastive absence explicit only when the same observed class
+        # contains a positively supported peer.  This is a generic scene fact,
+        # not an instruction- or task-derived expected object relation.
+        for names in groups.values():
+            if len(names) < 2 or not any(name in supported_names for name in names):
+                continue
+            for name in names:
+                if name not in supported_names:
+                    strong_lines.append(
+                        f"- {name} not supported_by any visible support"
+                    )
+
+        if not strong_lines:
             return "Scene graph:\nNone"
 
         parts = ["Scene graph:"]
-        if strong_lines:
-            parts.append("Strong support/free facts:")
-            parts.extend(PromptGenerator._dedupe_lines(strong_lines))
-        if weak_lines:
-            parts.append(
-                "Weak spatial facts, not support/free evidence when strong facts exist:"
-            )
-            parts.extend(PromptGenerator._dedupe_lines(weak_lines))
+        parts.append("Strong support/free facts:")
+        parts.extend(PromptGenerator._dedupe_lines(strong_lines))
         return "\n".join(parts)
 
     @staticmethod

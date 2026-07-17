@@ -18,6 +18,19 @@
     "close": 0.0
   },
   "place_approach_height_m": 0.08,
+  "workspace_bounds_m": {
+    "x": [-0.32, 0.32],
+    "y": [-0.28, 0.10]
+  },
+  "asymmetric_grasp_reference_heading_xy": [0.0, 1.0],
+  "oriented_grasp_min_anisotropy": 1.15,
+  "enclosure_tcp_clearance_m": 0.002,
+  "enclosure_work_quaternion": [
+    0.7071067811865476,
+    0.0,
+    0.7071067811865476,
+    0.0
+  ],
   "press_contact_offset_m": 0.02,
   "press_depth_m": 0.04,
   "eye_to_hand": {
@@ -52,6 +65,18 @@
         {
           "type": "array of two strings",
           "description": "[object to pick name, destination object name]",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "pick_up",
+      "program": "RMBENCH_pick_up",
+      "description": "Grasps one visible object, lifts it to a safe high waypoint, and keeps holding it without releasing.",
+      "parameters": [
+        {
+          "type": "array of one string",
+          "description": "[object to pick up and hold]",
           "required": true
         }
       ]

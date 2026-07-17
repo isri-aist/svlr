@@ -1,0 +1,34 @@
+{
+  "camera_key": "right_camera",
+  "capture_enabled": true,
+  "captured_at_utc": "2026-07-16T06:17:40.810860+00:00",
+  "ckpt_setting": "press_button_100ep_seed_1323",
+  "configured_at_utc": "2026-07-16T06:17:40.584633+00:00",
+  "depth_shape": [
+    240,
+    320
+  ],
+  "episode_index": 12,
+  "grounded_sam2_input_pixel_sha256": "f9b791af9565828aada07351c94b573436045b166b13270513bf7da3a0d6cbbb",
+  "grounded_sam2_input_size": [
+    320,
+    240
+  ],
+  "run_id": "press_button_100ep_seed_1323_20260716T150139",
+  "seed": 132400012,
+  "segmentation_backend": "grounded_sam2",
+  "task_config": "demo_clean_franka",
+  "task_name": "press_button",
+  "vlm_and_grounded_sam2_same_pixels": true,
+  "vlm_input_pixel_sha256": "f9b791af9565828aada07351c94b573436045b166b13270513bf7da3a0d6cbbb",
+  "vlm_input_size": [
+    320,
+    240
+  ],
+  "vlm_model": "qwen3.5:27b",
+  "world_xyz_shape": [
+    240,
+    320,
+    3
+  ]
+}

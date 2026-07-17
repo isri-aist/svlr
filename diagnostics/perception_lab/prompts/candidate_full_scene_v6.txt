@@ -1,0 +1,28 @@
+You are classifying {candidate_count} segmentation candidates using two images.
+
+Image 1 is the complete clean RGB scene. Image 2 contains exactly {candidate_count} candidate rows from top to bottom. In Image 2, every row uses the same image scale: the candidate keeps its original color and its surrounding context is desaturated. Name only the colored candidate in each row and return exactly {candidate_count} labels in row order.
+
+An earlier full-scene visual inventory produced this fallible observation:
+{initial_inventory}
+
+Treat that inventory only as visual evidence from Image 1. Correct it when the two images disagree. Do not add candidates that are absent from Image 2, and do not force an inventory count merely because it appears above.
+
+The following observations come directly from the two-dimensional segmentation masks. Footprint dimensions are in original-image pixels. "contains_rows" means that the exact visible mask of a nearer candidate was removed from a larger candidate; it does not assign a semantic category:
+{candidate_geometry}
+
+Match each colored candidate back to Image 1 using shape, scene position, material, shading, relative footprint, and mask containment. When one compact candidate is contained in a distinctly larger candidate, classify them as two separate physical objects rather than duplicate names for one region. Candidates with the same color, outline, and original footprint dimensions should use the same base category even if one contains or is partially occluded by another candidate.
+
+A segmentation mask can retain only the visible top face of a solid object, so apparent flatness of the isolated colored region is not enough to call it a support.
+
+- cube: a compact solid colored block, including a square top face of a block resting on another object.
+- pad: a wider rigid flat colored support on which a compact object can rest.
+- mat: a broad thin flexible colored sheet-like support.
+- red button: a circular red push control.
+- breadbasket: a tan shallow rectangular tray with a raised rim.
+- numbercard: a tan card with one large printed digit; preserve the digit.
+
+Use one consistent base category for visually equivalent repeated instances. Every cube, pad, or mat must retain its dominant visible color. Allowed color words: red, blue, green, yellow, purple, orange, black, white, gray, brown, pink, cyan, magenta. Use "none" only for background, table, shadow, or an unusable fragment.
+
+Allowed base categories: plasticbox, breadbasket, pad, mat, cover, numbercard, red button, check_button, shelf, toycar, mouse, stapler, bell, box, lamp, switch, battery_slot_gauge, battery, cube, vis_box, none.
+
+Reply only with one JSON object whose key is "objects" and whose value contains exactly {candidate_count} strings.
