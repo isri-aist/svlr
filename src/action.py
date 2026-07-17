@@ -18,6 +18,7 @@ import re
 import os
 import statistics
 import math
+import numpy as np
 
 from typing import List, Optional
 
@@ -547,6 +548,14 @@ class ActionManager:
         if destination_pos is None:
             return self._position_from_entity(pick_entity)
 
+        center_fn = getattr(self.robot_action_class, "_planned_object_center_xyz", None)
+        if callable(center_fn):
+            try:
+                center = center_fn(destination_entity, held_entity=pick_entity)
+                return [float(value) for value in center[:3]]
+            except (TypeError, ValueError, IndexError):
+                pass
+
         target_fn = getattr(self.robot_action_class, "_place_target_tcp_xyz", None)
         if callable(target_fn):
             try:
@@ -593,19 +602,6 @@ class ActionManager:
             pick_entity,
             position_override=planned_pos,
         )
-        enclosing_fn = getattr(
-            self.robot_action_class,
-            "_is_enclosing_placement",
-            None,
-        )
-        enclosing = bool(
-            callable(enclosing_fn) and enclosing_fn(pick_entity, destination_entity)
-        )
-        if enclosing:
-            updated.debug_metadata["enclosure_orientation"] = True
-        elif bool(getattr(destination_entity, "is_symbolic_position", False)):
-            updated.debug_metadata["enclosure_orientation"] = False
-            updated.debug_metadata.pop("enclosure_origin_from_tcp_world_m", None)
 
         place_quaternion_fn = getattr(
             self.robot_action_class,

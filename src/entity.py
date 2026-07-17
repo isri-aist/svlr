@@ -198,9 +198,7 @@ class Entity:
                             self.debug_metadata["world_xyz_stats"] = stats
                             grasp_point = stats.get("asymmetric_grasp_point_m")
                             try:
-                                grasp_point = [
-                                    float(value) for value in grasp_point[:3]
-                                ]
+                                grasp_point = [float(value) for value in grasp_point[:3]]
                             except (TypeError, ValueError):
                                 grasp_point = None
                             if grasp_point is not None and len(grasp_point) == 3:

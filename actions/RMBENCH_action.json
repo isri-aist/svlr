@@ -24,13 +24,6 @@
   },
   "asymmetric_grasp_reference_heading_xy": [0.0, 1.0],
   "oriented_grasp_min_anisotropy": 1.15,
-  "enclosure_tcp_clearance_m": 0.002,
-  "enclosure_work_quaternion": [
-    0.7071067811865476,
-    0.0,
-    0.7071067811865476,
-    0.0
-  ],
   "press_contact_offset_m": 0.02,
   "press_depth_m": 0.04,
   "eye_to_hand": {

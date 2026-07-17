@@ -5,7 +5,6 @@ import yaml
 import numpy as np
 import os
 
-
 class RobotCamera:
     def __init__(self, args: argparse.Namespace, node=None):
         self.args = args

@@ -58,16 +58,6 @@ class RMBENCHActions(RobotActions):
         )
         self.pick_tcp_clearance_m = float(self.robot_info.get("pick_tcp_clearance_m", 0.0))
         self.place_tcp_clearance_m = float(self.robot_info.get("place_tcp_clearance_m", 0.0))
-        self.enclosure_tcp_clearance_m = float(
-            self.robot_info.get("enclosure_tcp_clearance_m", 0.002)
-        )
-        self.enclosure_work_quaternion = [
-            float(value)
-            for value in self.robot_info.get(
-                "enclosure_work_quaternion",
-                self.work_quaternion,
-            )
-        ]
         self.press_contact_offset_m = float(
             self.robot_info.get("press_contact_offset_m", 0.020)
         )
@@ -179,36 +169,6 @@ class RMBENCHActions(RobotActions):
             "final",
         }
 
-    @staticmethod
-    def _is_enclosure_object(entity: Entity | None):
-        if entity is None:
-            return False
-        labels = {
-            str(getattr(entity, field, "") or "").strip().lower()
-            for field in ("name", "base_name", "source_name", "detection_label")
-        }
-        words = {word for label in labels for word in label.replace("_", " ").split()}
-        return bool(words.intersection({"cover", "covers", "lid", "lids"}))
-
-    @classmethod
-    def _is_enclosing_placement(
-        cls,
-        held_entity: Entity | None,
-        place_entity: Entity | None,
-    ):
-        return cls._is_enclosure_object(held_entity) and not cls._is_symbolic_object_pose(
-            place_entity
-        )
-
-    @staticmethod
-    def _entity_uses_enclosure_orientation(entity: Entity | None):
-        return bool(
-            getattr(entity, "debug_metadata", {}).get(
-                "enclosure_orientation",
-                False,
-            )
-        )
-
     def _pick_quaternion(self, entity: Entity | None):
         stored = getattr(entity, "debug_metadata", {}).get("work_quaternion")
         try:
@@ -217,8 +177,6 @@ class RMBENCHActions(RobotActions):
                 return stored
         except (TypeError, ValueError):
             pass
-        if self._entity_uses_enclosure_orientation(entity):
-            return self.enclosure_work_quaternion
         stats = getattr(entity, "world_xyz_stats", None)
         if isinstance(stats, dict) and stats.get("asymmetric_grasp_point_m") is not None:
             heading = self._entity_heading_xy(entity)
@@ -322,8 +280,6 @@ class RMBENCHActions(RobotActions):
         place_entity: Entity | None,
         held_entity: Entity | None,
     ):
-        if self._is_enclosing_placement(held_entity, place_entity):
-            return self.enclosure_work_quaternion
         subregion = self._destination_subregion_metadata(place_entity)
         if subregion is not None:
             source_axis = self._entity_principal_axis_xy(held_entity)
@@ -392,32 +348,6 @@ class RMBENCHActions(RobotActions):
             return height
         return 0.0
 
-    @classmethod
-    def _entity_support_z_m(cls, entity: Entity | None):
-        """Estimate the support plane beneath an observed destination.
-
-        For repeated objects, the class-median height repairs masks containing
-        only a top face. Subtracting it from the observed top is more stable than
-        trusting a single mask's lowest boundary pixel.
-        """
-        if entity is None:
-            return None
-        stats = getattr(entity, "world_xyz_stats", None)
-        if not isinstance(stats, dict):
-            stats = getattr(entity, "debug_metadata", {}).get("world_xyz_stats", {})
-        try:
-            top = float(stats.get("q95_m", [None, None, None])[2])
-            height = cls._entity_height_m(entity)
-        except (TypeError, ValueError, IndexError, AttributeError):
-            return None
-        if np.isfinite(top) and height > 0.0:
-            return float(top - height)
-        try:
-            bottom = float(stats.get("q05_m", [None, None, None])[2])
-        except (TypeError, ValueError, IndexError, AttributeError):
-            return None
-        return float(bottom) if np.isfinite(bottom) else None
-
     @staticmethod
     def _entity_footprint_center_xy(entity: Entity | None):
         if entity is None:
@@ -441,6 +371,18 @@ class RMBENCHActions(RobotActions):
         center = (q05[:2] + q95[:2]) / 2.0
         return center.astype(float).tolist()
 
+    def _planned_object_center_xyz(
+        self,
+        place_entity: Entity,
+        held_entity: Entity | None = None,
+    ):
+        """Return the planned rigid-body center for a generic placement."""
+        target, _height, _enclosing, _symbolic = self._place_target_tcp_xyz(
+            place_entity,
+            held_entity=held_entity,
+        )
+        return [float(value) for value in target[:3]]
+
     def _place_target_tcp_xyz(
         self,
         place_entity: Entity,
@@ -448,7 +390,6 @@ class RMBENCHActions(RobotActions):
     ):
         target_pos = self._tcp_xyz_from_entity(place_entity)
         symbolic_object_pose = self._is_symbolic_object_pose(place_entity)
-        enclosing = self._is_enclosing_placement(held_entity, place_entity)
         held_height = 0.0
 
         destination_subregion = self._destination_subregion_metadata(place_entity)
@@ -457,64 +398,7 @@ class RMBENCHActions(RobotActions):
             if footprint_center is not None:
                 target_pos[0], target_pos[1] = footprint_center
 
-        if enclosing:
-            support_z = self._entity_support_z_m(place_entity)
-            if support_z is not None:
-                metadata = getattr(held_entity, "debug_metadata", {})
-                try:
-                    lever = float(metadata.get("enclosure_grasp_lever_m"))
-                except (TypeError, ValueError):
-                    try:
-                        lever = max(
-                            0.0,
-                            float(held_entity.robot_frame_pos[2]) - support_z,
-                        )
-                    except (TypeError, ValueError, IndexError, AttributeError):
-                        lever = 0.0
-                lever = float(np.clip(lever, 0.0, 0.30))
-
-                current_offset = (
-                    metadata.get("enclosure_origin_from_tcp_world_m")
-                    if self._entity_uses_enclosure_orientation(held_entity)
-                    else None
-                )
-                try:
-                    current_offset = np.asarray(current_offset, dtype=np.float64).reshape(3)
-                except (TypeError, ValueError):
-                    # Before rotation, infer the rigid grasp offset from the
-                    # object's robust footprint center and its top grasp point.
-                    footprint_center = self._entity_footprint_center_xy(held_entity)
-                    try:
-                        grasp_xy = np.asarray(
-                            held_entity.robot_frame_pos[:2],
-                            dtype=np.float64,
-                        )
-                    except (TypeError, ValueError, IndexError, AttributeError):
-                        grasp_xy = np.zeros(2, dtype=np.float64)
-                    if footprint_center is None:
-                        offset_xy = np.zeros(2, dtype=np.float64)
-                    else:
-                        offset_xy = np.asarray(footprint_center) - grasp_xy
-                    current_offset = np.array(
-                        [offset_xy[0], offset_xy[1], -lever],
-                        dtype=np.float64,
-                    )
-
-                source_rotation = self._quat_wxyz_to_matrix(
-                    self._pick_quaternion(held_entity)
-                )
-                target_rotation = self._quat_wxyz_to_matrix(
-                    self._place_quaternion(place_entity, held_entity)
-                )
-                target_offset = target_rotation @ source_rotation.T @ current_offset
-                desired_origin = np.asarray(target_pos[:3], dtype=np.float64)
-                desired_origin[2] = support_z + self.enclosure_tcp_clearance_m
-                target_pos = (desired_origin - target_offset).astype(float).tolist()
-                metadata["enclosure_grasp_lever_m"] = lever
-                metadata["enclosure_origin_from_tcp_world_m"] = (
-                    target_offset.astype(float).tolist()
-                )
-        elif not symbolic_object_pose:
+        if not symbolic_object_pose:
             held_height = self._entity_height_m(held_entity)
             if held_height <= 0.0 and held_entity is not None:
                 try:
@@ -526,7 +410,7 @@ class RMBENCHActions(RobotActions):
                 except (TypeError, ValueError, IndexError):
                     held_height = 0.0
             target_pos[2] += held_height + self.place_tcp_clearance_m
-        return target_pos, held_height, enclosing, symbolic_object_pose
+        return target_pos, held_height, False, symbolic_object_pose
 
     def _place_command_xyz(self, place_entity: Entity, held_entity: Entity | None = None):
         target_pos, held_height, enclosing, symbolic_object_pose = (
