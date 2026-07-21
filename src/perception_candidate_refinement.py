@@ -208,6 +208,12 @@ def separate_nested_candidate_masks(
         outer.area = bbox_area(outer.bbox)
         outer.mean_rgb = masked_mean_rgb(image_np, mask)
         outer.metadata["nested_instance_exclusions"] = exclusions
+        # The enclosing proposal now represents different visible geometry.
+        # Invalidate any pre-cleaning observation so the depth validator records
+        # this post-subtraction mask on its next pass.  This prevents an inner
+        # instance from being reintroduced as a graspable raised surface.
+        if hasattr(outer, "geometry_mask"):
+            outer.geometry_mask = None
         outer.metadata["nested_original_mask_pixels"] = int(
             np.count_nonzero(original_mask > 127)
         )

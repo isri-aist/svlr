@@ -903,6 +903,7 @@ class Perception:
                     candidate.center,
                     mask=candidate.mask,
                     bbox=candidate.bbox,
+                    affordance_mask=candidate.geometry_mask,
                 )
                 if stats is not None:
                     candidate.metadata["world_xyz_stats"] = stats
@@ -1200,6 +1201,7 @@ class Perception:
             bbox=candidate.bbox,
             mask=candidate.mask,
             distance_estimate=estimate,
+            affordance_mask=candidate.geometry_mask,
         )
         entity.tracked = True
         self._log_rgbd_position_estimate(entity, estimate, candidate.bbox)

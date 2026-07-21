@@ -1,4 +1,5 @@
 import time
+import copy
 from actions.call_actions import call_robot_class
 from src.entity import Entity
 from src.perception import Perception
@@ -467,13 +468,98 @@ class ActionManager:
         clone.detection_score = getattr(entity, "detection_score", None)
         clone.detection_label = getattr(entity, "detection_label", None)
         clone.perception_backend = getattr(entity, "perception_backend", None)
-        clone.debug_metadata = dict(getattr(entity, "debug_metadata", {}) or {})
-        clone.world_xyz_stats = dict(getattr(entity, "world_xyz_stats", {}) or {})
+        clone.debug_metadata = copy.deepcopy(
+            getattr(entity, "debug_metadata", {}) or {}
+        )
+        clone.world_xyz_stats = copy.deepcopy(
+            getattr(entity, "world_xyz_stats", {}) or {}
+        )
         clone.scene_relations = list(getattr(entity, "scene_relations", []) or [])
+        source_position = self._position_from_entity(entity)
+        target_position = self._position_from_entity(clone)
+        if source_position is not None and target_position is not None:
+            delta = np.asarray(target_position[:3], dtype=np.float64) - np.asarray(
+                source_position[:3], dtype=np.float64
+            )
+            if np.isfinite(delta).all() and float(np.linalg.norm(delta)) > 0.0:
+                clone.world_xyz_stats = self._translate_planned_geometry(
+                    clone.world_xyz_stats,
+                    delta,
+                )
+                clone.debug_metadata["world_xyz_stats"] = copy.deepcopy(
+                    clone.world_xyz_stats
+                )
+                transient = clone.debug_metadata.get("transient_held_geometry")
+                if isinstance(transient, dict):
+                    clone.debug_metadata["transient_held_geometry"] = (
+                        self._translate_planned_geometry(transient, delta)
+                    )
         if symbolic_position is not None:
             clone.debug_metadata["symbolic_position"] = dict(symbolic_position)
             clone.is_symbolic_position = True
         return clone
+
+    @classmethod
+    def _translate_planned_geometry(cls, value, delta):
+        """Translate observed world coordinates while preserving local geometry.
+
+        Planning clones may represent an object after an earlier action in the
+        same LLM batch.  Their extents and rigid offsets remain unchanged, but
+        every absolute world-space point must follow the planned translation.
+        """
+        vector3_keys = {
+            "q05_m",
+            "median_m",
+            "q95_m",
+            "asymmetric_grasp_point_m",
+            "tcp_position_world_m",
+            "grasp_tcp_world_m",
+        }
+        vector2_keys = {
+            "center_world_xy_m",
+            "object_center_world_xy_m",
+        }
+        absolute_z_keys = {
+            "z_visible_q01_m",
+            "z_visible_q99_m",
+            "observation_z_q01_m",
+            "observation_z_q99_m",
+            "body_top_z_m",
+            "body_surface_z_m",
+            "candidate_bottom_z_m",
+            "top_surface_z_m",
+            "median_z_m",
+            "z_q10_m",
+            "z_q90_m",
+            "jaw_contact_z_m",
+            "lowest_finger_z_m",
+            "object_bottom_world_z_m",
+            "source_support_plane_world_z_m",
+        }
+
+        def translated(item, key=None):
+            if isinstance(item, dict):
+                return {name: translated(child, name) for name, child in item.items()}
+            if isinstance(item, list):
+                if key in vector3_keys and len(item) >= 3:
+                    result = list(item)
+                    for index in range(3):
+                        result[index] = float(result[index]) + float(delta[index])
+                    return result
+                if key in vector2_keys and len(item) >= 2:
+                    result = list(item)
+                    for index in range(2):
+                        result[index] = float(result[index]) + float(delta[index])
+                    return result
+                return [translated(child) for child in item]
+            if key in absolute_z_keys:
+                try:
+                    return float(item) + float(delta[2])
+                except (TypeError, ValueError):
+                    return item
+            return item
+
+        return translated(copy.deepcopy(value))
 
     def _planning_entities_from_environment(
         self,
@@ -547,6 +633,14 @@ class ActionManager:
         destination_pos = self._position_from_entity(destination_entity)
         if destination_pos is None:
             return self._position_from_entity(pick_entity)
+
+        prepare_geometry_fn = getattr(
+            self.robot_action_class,
+            "_prepare_transient_held_geometry",
+            None,
+        )
+        if callable(prepare_geometry_fn):
+            prepare_geometry_fn(pick_entity)
 
         center_fn = getattr(self.robot_action_class, "_planned_object_center_xyz", None)
         if callable(center_fn):

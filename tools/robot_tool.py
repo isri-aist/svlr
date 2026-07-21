@@ -5,6 +5,12 @@ import yaml
 import numpy as np
 import os
 
+from src.grasp_affordance import (
+    GripperGeometry,
+    analyze_grasp_affordance_mask,
+)
+
+
 class RobotCamera:
     def __init__(self, args: argparse.Namespace, node=None):
         self.args = args
@@ -134,24 +140,35 @@ class RobotCamera:
                 bx0, bx1 = max(0, min(bx0, w - 1)), max(0, min(bx1, w))
                 by0, by1 = max(0, min(by0, h - 1)), max(0, min(by1, h))
                 if bx1 > bx0 and by1 > by0:
-                    candidates.append(("bbox", world[by0:by1, bx0:bx1, :].reshape(-1, 3)))
+                    candidates.append(
+                        ("bbox", world[by0:by1, bx0:bx1, :].reshape(-1, 3))
+                    )
             except Exception:
                 pass
 
         return candidates
 
-    def sim_world_robot_stats(self, pixel_pose, mask=None, bbox=None):
+    def sim_world_robot_stats(
+        self,
+        pixel_pose,
+        mask=None,
+        bbox=None,
+        affordance_mask=None,
+    ):
         world = self._current_world_xyz_image()
         if world is None:
             return None
         world = np.asarray(world, dtype=np.float32)
         if world.ndim != 3 or world.shape[-1] != 3:
             return None
+        mask_bool = self._mask_to_bool(mask, world.shape[:2])
 
         candidates = self._world_xyz_candidates(world, pixel_pose, mask=mask, bbox=bbox)
         # Full-mask geometry gives the best object height estimate. Fall back to
         # bbox/local only when the mask is unavailable or empty.
-        candidates = sorted(candidates, key=lambda item: {"mask": 0, "bbox": 1}.get(item[0], 2))
+        candidates = sorted(
+            candidates, key=lambda item: {"mask": 0, "bbox": 1}.get(item[0], 2)
+        )
         for source, raw_points in candidates:
             pts = self._valid_world_points(raw_points)
             if pts is None:
@@ -159,7 +176,12 @@ class RobotCamera:
             q05 = np.nanpercentile(pts, 5, axis=0)
             q50 = np.nanpercentile(pts, 50, axis=0)
             q95 = np.nanpercentile(pts, 95, axis=0)
-            if not (np.isfinite(q05).all() and np.isfinite(q50).all() and np.isfinite(q95).all()):
+            z_q01, z_q99 = np.nanpercentile(pts[:, 2], [1, 99])
+            if not (
+                np.isfinite(q05).all()
+                and np.isfinite(q50).all()
+                and np.isfinite(q95).all()
+            ):
                 continue
             stats = {
                 "source": source,
@@ -168,6 +190,9 @@ class RobotCamera:
                 "median_m": q50.astype(float).tolist(),
                 "q95_m": q95.astype(float).tolist(),
                 "z_extent_m": float(max(0.0, q95[2] - q05[2])),
+                "z_visible_q01_m": float(z_q01),
+                "z_visible_q99_m": float(z_q99),
+                "z_visible_extent_m": float(max(0.0, z_q99 - z_q01)),
             }
             # Estimate an oriented planar heading for asymmetric objects. PCA
             # supplies the long axis; the broader end of a T-like silhouette
@@ -188,8 +213,12 @@ class RobotCamera:
                     transverse = centered @ minor_axis
                     low = transverse[projection <= np.nanpercentile(projection, 25)]
                     high = transverse[projection >= np.nanpercentile(projection, 75)]
-                    low_width = float(np.nanpercentile(low, 90) - np.nanpercentile(low, 10))
-                    high_width = float(np.nanpercentile(high, 90) - np.nanpercentile(high, 10))
+                    low_width = float(
+                        np.nanpercentile(low, 90) - np.nanpercentile(low, 10)
+                    )
+                    high_width = float(
+                        np.nanpercentile(high, 90) - np.nanpercentile(high, 10)
+                    )
                     if low_width > high_width:
                         major_axis = -major_axis
                         projection = -projection
@@ -202,9 +231,7 @@ class RobotCamera:
                     # unsigned axis separate from ``oriented_heading_xy``, whose
                     # sign is only emitted for asymmetric silhouettes.
                     if anisotropy >= 1.15:
-                        stats["principal_axis_xy"] = (
-                            major_axis.astype(float).tolist()
-                        )
+                        stats["principal_axis_xy"] = major_axis.astype(float).tolist()
                         stats["principal_axis_anisotropy"] = float(anisotropy)
                     if anisotropy >= 1.15 and end_ratio >= 1.15:
                         stats["oriented_heading_xy"] = major_axis.astype(float).tolist()
@@ -232,6 +259,27 @@ class RobotCamera:
                                     ]
                 except (TypeError, ValueError, np.linalg.LinAlgError):
                     pass
+            gripper_geometry = GripperGeometry.from_mapping(
+                getattr(self, "robot_info", {}).get("grasp_affordance_geometry")
+            )
+            affordance_mask_bool = self._mask_to_bool(
+                affordance_mask if affordance_mask is not None else mask,
+                world.shape[:2],
+            )
+            if gripper_geometry is not None and affordance_mask_bool is not None:
+                stats["grasp_affordance"] = analyze_grasp_affordance_mask(
+                    world,
+                    affordance_mask_bool,
+                    gripper_geometry,
+                )
+                stats["grasp_affordance"]["observation_mask_source"] = (
+                    "pre_depth_cleaning"
+                    if affordance_mask is not None
+                    else "entity_mask"
+                )
+                stats["grasp_affordance"]["observation_mask_pixels"] = int(
+                    np.count_nonzero(affordance_mask_bool)
+                )
             return stats
         return None
 
@@ -343,7 +391,9 @@ class RobotCamera:
 
         return np.array([x_3d, y_3d, z_3d])
 
-    def pixel_to_camera_coordinates(self, pixel_pose: list, projection_depth_m=None) -> list:
+    def pixel_to_camera_coordinates(
+        self, pixel_pose: list, projection_depth_m=None
+    ) -> list:
         if self.node:
             # print("Getting 3D point from ROS pointcloud...")
             pc_msg = self.node.get_pointcloud_message(timeout_sec=0.1)

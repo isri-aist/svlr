@@ -164,6 +164,7 @@ class Entity:
         bbox=None,
         mask=None,
         distance_estimate=None,
+        affordance_mask=None,
     ):
         self.pixel_pos = pixel_pos
         if bbox is not None:
@@ -191,7 +192,10 @@ class Entity:
                     self.robot_frame_pos = sim_pose
                     if hasattr(self.robot_camera, "sim_world_robot_stats"):
                         stats = self.robot_camera.sim_world_robot_stats(
-                            list(pixel_pos), mask=mask, bbox=bbox
+                            list(pixel_pos),
+                            mask=mask,
+                            bbox=bbox,
+                            affordance_mask=affordance_mask,
                         )
                         if stats is not None:
                             self.world_xyz_stats = stats

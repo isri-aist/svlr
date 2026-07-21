@@ -62,6 +62,15 @@ class DepthMaskValidator:
         mask = resize_mask_to_shape(candidate.mask, image_np.shape)
         if mask is None:
             return candidate
+        # Preserve the first complete observation separately from the mask used
+        # for robust position/depth estimation.  A candidate can pass through
+        # this validator more than once without its proposal geometry changing;
+        # replacing the observation on every pass would progressively collapse
+        # it to the already depth-cleaned (usually planar) mask.  Any operation
+        # that truly changes proposal geometry must explicitly invalidate this
+        # field before the next validation pass.
+        if candidate.geometry_mask is None:
+            candidate.geometry_mask = mask.copy()
         if depth.shape != mask.shape[:2]:
             depth = cv.resize(depth, (mask.shape[1], mask.shape[0]), interpolation=cv.INTER_NEAREST)
         mask_bool = mask > 127

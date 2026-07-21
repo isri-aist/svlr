@@ -36,6 +36,11 @@ class DetectionCandidate:
     bbox: list[float]
     center: tuple[float, float]
     mask: np.ndarray | None = None
+    # Optional pre-cleaning observation retained only for geometric analysis.
+    # The actionable/entity mask remains ``mask``; this field prevents a
+    # depth-consistency filter from erasing a real raised surface before an
+    # affordance detector has inspected the complete detector observation.
+    geometry_mask: np.ndarray | None = None
     area: float = 0.0
     mean_rgb: np.ndarray | None = None
     label_meta: VisualReference | None = None

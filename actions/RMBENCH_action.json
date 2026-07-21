@@ -24,6 +24,16 @@
   },
   "asymmetric_grasp_reference_heading_xy": [0.0, 1.0],
   "oriented_grasp_min_anisotropy": 1.15,
+  "grasp_affordance_geometry": {
+    "source": "franka-panda URDF joint limits and collision finger mesh",
+    "max_opening_m": 0.08,
+    "finger_closing_thickness_m": 0.026536025150562637,
+    "finger_tangent_width_m": 0.020974271930754185,
+    "finger_length_m": 0.053717337767011486,
+    "tcp_to_fingertip_m": 0.11224903401136399
+  },
+  "affordance_place_clearance_m": 0.003,
+  "affordance_transport_clearance_m": 0.03,
   "press_contact_offset_m": 0.02,
   "press_depth_m": 0.04,
   "eye_to_hand": {
