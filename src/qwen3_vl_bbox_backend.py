@@ -18,9 +18,7 @@ import json
 import os
 import re
 import sys
-import time
 from contextlib import nullcontext
-from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Iterable
@@ -29,16 +27,6 @@ import numpy as np
 import requests
 import torch
 from PIL import Image
-
-
-@dataclass
-class Qwen3VLBBoxDetection:
-    name: str
-    bbox: list[float]
-    score: float
-    mask: np.ndarray
-    raw: dict[str, Any]
-
 
 class Qwen3VLBBoxSAM2Backend:
     """Use Qwen3-VL for bbox grounding and SAM2/SAM3 for masks.

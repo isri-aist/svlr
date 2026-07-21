@@ -19,7 +19,6 @@ class PromptGenerator:
         self.memory_prompt = "World memory JSON:\n{}"
         self.robot_prompt = f"Description of the robot:\n{self.robot_info['description']}\n\nList of Actions that the robot can do:\n{self.robot_action_to_readable_format()}"
         self.user_command = ""
-        self.perception = perception
         self.world_memory = world_memory or WorldMemory()
 
     def run(self, user_input: str, environment_description_list: List[Entity]):
@@ -39,7 +38,7 @@ class PromptGenerator:
         memory_rules = (
             "Memory usage rules:\n"
             "- Use World memory JSON only as context for reasoning over previously seen objects and past successful actions.\n"
-            "- completed_action_history lists only action batches acknowledged by the robot; current_arrangement maps each object to the initial-position slot it occupies now; checked_arrangements lists configurations already followed by the requested check action; unchecked_neighbor_arrangements lists untested final mappings reachable by one exchange. Do not repeat either a checked arrangement or a rejected plan.\n"
+            "- completed_action_history lists only action batches acknowledged by the robot; current_arrangement maps each object to the initial-position slot it occupies now. Do not repeat a rejected plan.\n"
             "- Robot action parameters must still use executable object names from the current scene.\n"
             "- When an object lists action_alias, use that alias in action parameters for spatial requests. The runtime resolves it to the internal instance.\n"
             "- Numeric instance suffixes are opaque identity keys and never encode left, middle, right, top, or bottom.\n"
@@ -70,14 +69,11 @@ class PromptGenerator:
             "- For an observed integer repetition count N, emit exactly N repeated action objects: N=0 omits that target entirely (never emit one), N=1 emits one, and larger N emits N.\n"
             "- Respect destination capacity: for a small single-object support, complete one object's requested placement and return before placing the next object there; only accumulate objects on a destination visibly large enough.\n"
             "- When a destination lists visible subregions, place multiple requested objects in distinct subregions; distribute two objects across the two outermost available subregions. Use the exact '<subregion> of <object name>' strings listed in Environment Description.\n"
-            "- When and only when the command explicitly requires objects in different or opposite orientations, append ' with reversed orientation' to exactly one subregion destination; the other placement remains aligned with the observed subregion.\n"
             "- To swap or exchange two movable objects, decompose it into pick_and_place actions.\n"
             "- For a first swap/exchange, preserve both occupied slots with '<object> initial position'. First move object A to a safe temporary destination, move object B to A's occupied slot, then move A to B's occupied slot.\n"
             "- For every continuation exchange, read SLOT_A=current_arrangement[A] and SLOT_B=current_arrangement[B] before planning. Emit A to the temporary destination, B to the exact SLOT_A string, then A to the exact SLOT_B string. A's occupied slot can be named after a different object; never substitute 'A initial position' unless current_arrangement[A] says exactly that.\n"
-            "- When unchecked_neighbor_arrangements is non-empty, choose one listed mapping exactly. The two objects whose slot values differ between current_arrangement and that mapping are A and B; exchange those two objects and make the final slot mapping equal the chosen mapping.\n"
             "- Prefer a Scene graph free support/object as the temporary destination. If the movable objects rest directly on the workspace and no free support/object exists, use the exact symbolic destination 'free workspace position'; its collision-free coordinates are computed from observed geometry.\n"
-            "- A movable object that belongs to the arrangement being changed is never a safe temporary destination: stacking on it changes or obstructs that arrangement. Use a free support or 'free workspace position' instead.\n"
-            "- If the command explicitly says to keep trying/rearranging until success but gives no visually observable target arrangement, output exactly one new arrangement-and-check attempt in this call. Choose a configuration from unchecked_neighbor_arrangements when available, then emit the command's requested check/press action. The runtime will invoke the same LLM again with updated memory if success has not occurred. Use current_arrangement as the authoritative current slot mapping and decompose every exchange into executable pick_and_place actions with the safe temporary destination."
+            "- A movable object that belongs to the arrangement being changed is never a safe temporary destination: stacking on it changes or obstructs that arrangement. Use a free support or 'free workspace position' instead."
         )
 
         if observed_attributes_prompt:

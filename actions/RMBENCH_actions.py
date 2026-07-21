@@ -29,24 +29,9 @@ class RMBENCHActions(RobotActions):
         self.gripper_open = self.robot_info["gripper"]["open"]
         self.gripper_close = self.robot_info["gripper"]["close"]
 
+        # RMBENCH_action.json is authoritative. The literals below are only
+        # backward-compatible fallbacks for incomplete external profiles.
         self.init_quaternion = list(self.init_pose[3:])
-        self.work_quaternion = self._load_work_quaternion()
-        reference_heading = np.asarray(
-            self.robot_info.get(
-                "asymmetric_grasp_reference_heading_xy",
-                [0.0, 1.0],
-            ),
-            dtype=np.float64,
-        ).reshape(2)
-        reference_norm = float(np.linalg.norm(reference_heading))
-        self.asymmetric_grasp_reference_heading_xy = (
-            reference_heading / reference_norm
-            if np.isfinite(reference_heading).all() and reference_norm > 0.0
-            else np.array([0.0, 1.0], dtype=np.float64)
-        )
-        self.oriented_grasp_min_anisotropy = float(
-            self.robot_info.get("oriented_grasp_min_anisotropy", 1.15)
-        )
         self.high_z_m = float(
             self.robot_info.get(
                 "high_z_m",
@@ -87,16 +72,6 @@ class RMBENCHActions(RobotActions):
         )
         self.press_position_offset_m = [float(v) for v in self.press_position_offset_m]
 
-    def _load_work_quaternion(self):
-        mode = str(self.robot_info.get("work_quaternion_mode", "")).strip().lower()
-        if mode in {"init", "init_pose", "home", "home_pose"}:
-            return list(self.init_quaternion)
-
-        configured = self.robot_info.get("work_quaternion")
-        if configured is None:
-            return list(self.init_quaternion)
-        return [float(value) for value in configured]
-
     def set_runtime_context(self, perception=None, **_):
         self.perception = perception
 
@@ -136,12 +111,10 @@ class RMBENCHActions(RobotActions):
             return np.zeros(3, dtype=np.float64)
         return arr
 
-    def _command_xyz_for_tcp_target(self, tcp_target_pos, quaternion=None):
+    def _command_xyz_for_tcp_target(self, tcp_target_pos):
         """Convert a desired TCP world point into RMBench's commanded ee pose xyz."""
         target = np.asarray(tcp_target_pos, dtype=np.float64).reshape(3)
-        rotation = self._quat_wxyz_to_matrix(
-            self.work_quaternion if quaternion is None else quaternion
-        )
+        rotation = self._quat_wxyz_to_matrix(self.init_quaternion)
         command_to_tcp = rotation @ self._command_to_tcp_local_m()
         command_xyz = target - command_to_tcp
         return [float(value) for value in command_xyz]
@@ -174,15 +147,9 @@ class RMBENCHActions(RobotActions):
                 selected["proposed_grasp_pose"]["tcp_position_world_m"],
                 dtype=np.float64,
             ).reshape(3)
-            axis = np.asarray(
-                selected["selected_orientation"]["closing_axis_world_xy"],
-                dtype=np.float64,
-            ).reshape(2)
         except (KeyError, TypeError, ValueError):
             return None
-        if not np.isfinite(tcp).all() or not np.isfinite(axis).all():
-            return None
-        if float(np.linalg.norm(axis)) <= 0.0:
+        if not np.isfinite(tcp).all():
             return None
         return selected
 
@@ -205,11 +172,10 @@ class RMBENCHActions(RobotActions):
         entity: Entity,
         *,
         tcp_z_offset_m=0.0,
-        quaternion=None,
     ):
         target_pos = self._pick_tcp_xyz_from_entity(entity)
         target_pos[2] += float(tcp_z_offset_m)
-        return self._command_xyz_for_tcp_target(target_pos, quaternion=quaternion)
+        return self._command_xyz_for_tcp_target(target_pos)
 
     @staticmethod
     def _transient_held_geometry(entity: Entity | None):
@@ -262,7 +228,6 @@ class RMBENCHActions(RobotActions):
             source_support_plane_z
         ):
             source_support_plane_z = None
-        pick_quaternion = self._pick_quaternion(entity)
         geometry = {
             "reliable": True,
             "grasp_tcp_world_m": grasp_tcp.astype(float).tolist(),
@@ -273,7 +238,6 @@ class RMBENCHActions(RobotActions):
             .tolist(),
             "tcp_from_object_bottom_z_m": float(grasp_tcp[2] - object_bottom_z),
             "source_support_plane_world_z_m": source_support_plane_z,
-            "pick_quaternion_wxyz": [float(value) for value in pick_quaternion],
         }
         entity.debug_metadata["transient_held_geometry"] = geometry
         print(
@@ -492,7 +456,7 @@ class RMBENCHActions(RobotActions):
                 heights.append(value)
         return max(heights) if heights else None
 
-    def _transport_command_z(self, entity: Entity, quaternion=None):
+    def _transport_command_z(self, entity: Entity):
         geometry = self._transient_held_geometry(entity)
         obstacle_top_z = self._maximum_observed_obstacle_top_z(entity)
         if geometry is None or obstacle_top_z is None:
@@ -502,9 +466,7 @@ class RMBENCHActions(RobotActions):
             + float(geometry["tcp_from_object_bottom_z_m"])
             + self.affordance_transport_clearance_m
         )
-        command = self._command_xyz_for_tcp_target(
-            [0.0, 0.0, desired_tcp_z], quaternion=quaternion
-        )
+        command = self._command_xyz_for_tcp_target([0.0, 0.0, desired_tcp_z])
         return max(self.high_z_m, float(command[2]))
 
     def _command_xyz_from_entity(
@@ -512,11 +474,10 @@ class RMBENCHActions(RobotActions):
         entity: Entity,
         offset=None,
         tcp_z_offset_m=0.0,
-        quaternion=None,
     ):
         target_pos = self._tcp_xyz_from_entity(entity, offset=offset)
         target_pos[2] += float(tcp_z_offset_m)
-        return self._command_xyz_for_tcp_target(target_pos, quaternion=quaternion)
+        return self._command_xyz_for_tcp_target(target_pos)
 
     @staticmethod
     def _is_symbolic_object_pose(entity: Entity | None):
@@ -530,171 +491,12 @@ class RMBENCHActions(RobotActions):
             "final",
         }
 
-    def _pick_quaternion(self, entity: Entity | None):
-        stored = getattr(entity, "debug_metadata", {}).get("work_quaternion")
-        try:
-            stored = [float(value) for value in stored]
-            if len(stored) == 4 and np.isfinite(stored).all():
-                return stored
-        except (TypeError, ValueError):
-            pass
-        selected = self._reliable_grasp_affordance(entity)
-        if selected is not None:
-            # The raised region determines the grasp point, not a required wrist
-            # rotation.  Keep the stable RMBench work orientation; the observed
-            # axis remains available in diagnostics but is not imposed on motion.
-            return self.work_quaternion
-        stats = getattr(entity, "world_xyz_stats", None)
-        if (
-            isinstance(stats, dict)
-            and stats.get("asymmetric_grasp_point_m") is not None
-        ):
-            heading = self._entity_heading_xy(entity)
-            if heading is not None:
-                reference = self.asymmetric_grasp_reference_heading_xy
-                cross = float(reference[0] * heading[1] - reference[1] * heading[0])
-                dot = float(np.clip(reference @ heading, -1.0, 1.0))
-                delta = float(np.arctan2(cross, dot))
-                yaw = [
-                    float(np.cos(delta / 2.0)),
-                    0.0,
-                    0.0,
-                    float(np.sin(delta / 2.0)),
-                ]
-                return self._quat_multiply(yaw, self.work_quaternion)
-        if isinstance(stats, dict):
-            try:
-                anisotropy = float(stats.get("principal_axis_anisotropy", 0.0))
-            except (TypeError, ValueError):
-                anisotropy = 0.0
-            axis = self._entity_principal_axis_xy(entity)
-            if axis is not None and anisotropy >= self.oriented_grasp_min_anisotropy:
-                reference = self.asymmetric_grasp_reference_heading_xy
-                cross = float(reference[0] * axis[1] - reference[1] * axis[0])
-                dot = float(np.clip(reference @ axis, -1.0, 1.0))
-                delta = float(np.arctan2(cross, dot))
-                # PCA axes are unsigned, so select the nearest equivalent jaw
-                # alignment instead of rotating an unnecessary half turn.
-                if delta > np.pi / 2.0:
-                    delta -= np.pi
-                elif delta <= -np.pi / 2.0:
-                    delta += np.pi
-                yaw = [
-                    float(np.cos(delta / 2.0)),
-                    0.0,
-                    0.0,
-                    float(np.sin(delta / 2.0)),
-                ]
-                return self._quat_multiply(yaw, self.work_quaternion)
-        return self.work_quaternion
-
-    @staticmethod
-    def _quat_multiply(left, right):
-        lw, lx, ly, lz = [float(value) for value in left]
-        rw, rx, ry, rz = [float(value) for value in right]
-        result = np.array(
-            [
-                lw * rw - lx * rx - ly * ry - lz * rz,
-                lw * rx + lx * rw + ly * rz - lz * ry,
-                lw * ry - lx * rz + ly * rw + lz * rx,
-                lw * rz + lx * ry - ly * rx + lz * rw,
-            ],
-            dtype=np.float64,
-        )
-        norm = float(np.linalg.norm(result))
-        return (result / norm).astype(float).tolist() if norm > 0.0 else list(right)
-
-    @staticmethod
-    def _entity_heading_xy(entity: Entity | None):
-        stats = getattr(entity, "world_xyz_stats", None)
-        if not isinstance(stats, dict):
-            stats = getattr(entity, "debug_metadata", {}).get("world_xyz_stats", {})
-        try:
-            heading = np.asarray(
-                stats.get("oriented_heading_xy"),
-                dtype=np.float64,
-            ).reshape(2)
-        except (TypeError, ValueError, AttributeError):
-            return None
-        norm = float(np.linalg.norm(heading))
-        return heading / norm if np.isfinite(heading).all() and norm > 0.0 else None
-
-    @staticmethod
-    def _entity_principal_axis_xy(entity: Entity | None):
-        stats = getattr(entity, "world_xyz_stats", None)
-        if not isinstance(stats, dict):
-            stats = getattr(entity, "debug_metadata", {}).get("world_xyz_stats", {})
-        for key in ("principal_axis_xy", "oriented_heading_xy"):
-            try:
-                axis = np.asarray(stats.get(key), dtype=np.float64).reshape(2)
-            except (TypeError, ValueError, AttributeError):
-                continue
-            norm = float(np.linalg.norm(axis))
-            if np.isfinite(axis).all() and norm > 0.0:
-                return axis / norm
-        return None
-
     @staticmethod
     def _destination_subregion_metadata(entity: Entity | None):
         if entity is None:
             return None
         metadata = getattr(entity, "debug_metadata", {}).get("destination_subregion")
         return metadata if isinstance(metadata, dict) else None
-
-    def _place_quaternion(
-        self,
-        place_entity: Entity | None,
-        held_entity: Entity | None,
-    ):
-        subregion = self._destination_subregion_metadata(place_entity)
-        if subregion is not None:
-            source_axis = self._entity_principal_axis_xy(held_entity)
-            target_axis = self._entity_principal_axis_xy(place_entity)
-            delta = 0.0
-            if source_axis is not None and target_axis is not None:
-                cross = float(
-                    source_axis[0] * target_axis[1] - source_axis[1] * target_axis[0]
-                )
-                dot = float(np.clip(source_axis @ target_axis, -1.0, 1.0))
-                delta = float(np.arctan2(cross, dot))
-                # Principal axes are unsigned: select the nearest equivalent
-                # alignment before applying an explicit polarity reversal.
-                if delta > np.pi / 2.0:
-                    delta -= np.pi
-                elif delta <= -np.pi / 2.0:
-                    delta += np.pi
-            try:
-                delta += np.deg2rad(
-                    float(subregion.get("orientation_delta_degrees", 0.0))
-                )
-            except (TypeError, ValueError):
-                pass
-            yaw = [
-                float(np.cos(delta / 2.0)),
-                0.0,
-                0.0,
-                float(np.sin(delta / 2.0)),
-            ]
-            return self._quat_multiply(yaw, self._pick_quaternion(held_entity))
-        if self._is_symbolic_object_pose(place_entity):
-            source_heading = self._entity_heading_xy(held_entity)
-            target_heading = self._entity_heading_xy(place_entity)
-            if source_heading is not None and target_heading is not None:
-                cross = float(
-                    source_heading[0] * target_heading[1]
-                    - source_heading[1] * target_heading[0]
-                )
-                dot = float(np.clip(source_heading @ target_heading, -1.0, 1.0))
-                delta = float(np.arctan2(cross, dot))
-                yaw = [
-                    float(np.cos(delta / 2.0)),
-                    0.0,
-                    0.0,
-                    float(np.sin(delta / 2.0)),
-                ]
-                return self._quat_multiply(yaw, self._pick_quaternion(held_entity))
-            return self.work_quaternion
-        return self._pick_quaternion(held_entity)
 
     @staticmethod
     def _entity_height_m(entity: Entity | None):
@@ -799,19 +601,9 @@ class RMBENCHActions(RobotActions):
 
         if not symbolic_object_pose:
             if transient is not None:
-                place_quaternion = self._place_quaternion(place_entity, held_entity)
-                pick_rotation = self._quat_wxyz_to_matrix(
-                    transient["pick_quaternion_wxyz"]
-                )
-                place_rotation = self._quat_wxyz_to_matrix(place_quaternion)
-                pick_offset_world = np.array(
-                    [*transient["tcp_from_object_center_world_xy_m"], 0.0],
-                    dtype=np.float64,
-                )
-                local_offset = pick_rotation.T @ pick_offset_world
-                place_offset = place_rotation @ local_offset
-                target_pos[0] += float(place_offset[0])
-                target_pos[1] += float(place_offset[1])
+                pick_offset_world = transient["tcp_from_object_center_world_xy_m"]
+                target_pos[0] += float(pick_offset_world[0])
+                target_pos[1] += float(pick_offset_world[1])
                 enclosing_planes = self._enclosing_support_plane_z(
                     place_entity,
                     held_entity,
@@ -852,7 +644,6 @@ class RMBENCHActions(RobotActions):
         target_pos, held_height, enclosing, symbolic_object_pose = (
             self._place_target_tcp_xyz(place_entity, held_entity=held_entity)
         )
-        quaternion = self._place_quaternion(place_entity, held_entity)
         held_name = getattr(held_entity, "name", None)
         held_stats = getattr(held_entity, "world_xyz_stats", None)
         destination_stats = getattr(place_entity, "world_xyz_stats", None)
@@ -860,22 +651,21 @@ class RMBENCHActions(RobotActions):
             "[RMBENCH place geometry] "
             f"held={held_name!r} destination={getattr(place_entity, 'name', None)!r} "
             f"symbolic={symbolic_object_pose} enclosing={enclosing} "
-            f"held_height_m={held_height:.4f} quaternion={quaternion} "
+            f"held_height_m={held_height:.4f} "
             f"tcp_target_world={target_pos[:3]} held_stats={held_stats} "
             f"destination_stats={destination_stats}"
         )
-        return self._command_xyz_for_tcp_target(target_pos, quaternion=quaternion)
+        return self._command_xyz_for_tcp_target(target_pos)
 
-    def _work_pose_action(self, target_pos, quaternion=None):
-        # Work waypoints use the RMBench/SAPIEN quaternion order expected by the
-        # bridge. Keep this convention in RMBENCH_action.json, not in PANDA config.
+    def _work_pose_action(self, target_pos):
+        """Build a waypoint with the fixed orientation from the initial pose."""
         return [
             {
                 "pos_end_effector": [
                     float(target_pos[0]),
                     float(target_pos[1]),
                     float(target_pos[2]),
-                    *(self.work_quaternion if quaternion is None else quaternion),
+                    *self.init_quaternion,
                 ],
             }
         ]
@@ -886,10 +676,9 @@ class RMBENCHActions(RobotActions):
     # command while the object is already held.
 
     def low_level_go_high(self, entity: Entity):
-        quaternion = self._pick_quaternion(entity)
-        target_pos = self._command_xyz_from_pick_entity(entity, quaternion=quaternion)
-        target_pos[2] = self._transport_command_z(entity, quaternion=quaternion)
-        return self._work_pose_action(target_pos, quaternion=quaternion)
+        target_pos = self._command_xyz_from_pick_entity(entity)
+        target_pos[2] = self._transport_command_z(entity)
+        return self._work_pose_action(target_pos)
 
     def low_level_go_press_high(self, entity: Entity):
         target_pos = self._command_xyz_from_entity(entity, self.press_position_offset_m)
@@ -897,33 +686,27 @@ class RMBENCHActions(RobotActions):
         return self._work_pose_action(target_pos)
 
     def low_level_go_low(self, entity: Entity):
-        quaternion = self._pick_quaternion(entity)
         target_pos = self._command_xyz_from_pick_entity(
             entity,
             tcp_z_offset_m=self.pick_tcp_clearance_m,
-            quaternion=quaternion,
         )
-        return self._work_pose_action(target_pos, quaternion=quaternion)
+        return self._work_pose_action(target_pos)
 
     def low_level_go_mid(self, entity: Entity):
         """Move halfway between the high waypoint and the depth-derived target Z."""
-        quaternion = self._pick_quaternion(entity)
-        target_pos = self._command_xyz_from_pick_entity(entity, quaternion=quaternion)
-        target_pos[2] = (
-            target_pos[2] + self._transport_command_z(entity, quaternion=quaternion)
-        ) / 2.0
-        return self._work_pose_action(target_pos, quaternion=quaternion)
+        target_pos = self._command_xyz_from_pick_entity(entity)
+        target_pos[2] = (target_pos[2] + self._transport_command_z(entity)) / 2.0
+        return self._work_pose_action(target_pos)
 
     def low_level_go_place_high(
         self,
         entity: Entity,
         held_entity: Entity | None = None,
     ):
-        """Rotate a held functional object only at the collision-safe high waypoint."""
-        quaternion = self._place_quaternion(entity, held_entity)
-        target_pos = self._command_xyz_from_entity(entity, quaternion=quaternion)
-        target_pos[2] = self._transport_command_z(held_entity, quaternion=quaternion)
-        return self._work_pose_action(target_pos, quaternion=quaternion)
+        """Move a held object to a collision-safe high waypoint."""
+        target_pos = self._command_xyz_from_entity(entity)
+        target_pos[2] = self._transport_command_z(held_entity)
+        return self._work_pose_action(target_pos)
 
     def low_level_go_place_approach(
         self, entity: Entity, held_entity: Entity | None = None
@@ -931,10 +714,7 @@ class RMBENCHActions(RobotActions):
         """Move to a safe waypoint above the place target."""
         target_pos = self._place_command_xyz(entity, held_entity=held_entity)
         target_pos[2] = target_pos[2] + self.place_approach_height_m
-        return self._work_pose_action(
-            target_pos,
-            quaternion=self._place_quaternion(entity, held_entity),
-        )
+        return self._work_pose_action(target_pos)
 
     def low_level_go_place_low(self, entity: Entity, held_entity: Entity | None = None):
         """Move close to the place target before opening the gripper.
@@ -944,10 +724,7 @@ class RMBENCHActions(RobotActions):
         This release waypoint is intentionally RMBench-only.
         """
         target_pos = self._place_command_xyz(entity, held_entity=held_entity)
-        return self._work_pose_action(
-            target_pos,
-            quaternion=self._place_quaternion(entity, held_entity),
-        )
+        return self._work_pose_action(target_pos)
 
     def low_level_go_press_contact(self, entity: Entity):
         """Move close to the estimated button height before pressing."""

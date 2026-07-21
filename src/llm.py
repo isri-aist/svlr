@@ -1,5 +1,4 @@
 from tools.read_json import read_llm_prompt_json
-from src.vlm import VLM
 import time
 import requests
 import json
@@ -21,9 +20,6 @@ class LLM:
         thinking: bool = False,
     ):
         self.llm_is_vlm = llm_is_vlm
-        self.vlm = None
-        if self.llm_is_vlm:
-            self.vlm = VLM(vlm_name=model_name)
         self.is_chat = is_chat
         self.model_name = model_name
         self.provider = provider
@@ -44,7 +40,6 @@ class LLM:
                 )
         self.model = None
         self.set_model()
-        self.parser = StrOutputParser()
 
     def render_prompt(self, prompt: str) -> str:
         if "{content}" in self.prompt_system:
@@ -118,12 +113,6 @@ class LLM:
                 self.prompt_template = PromptTemplate.from_template(self.prompt_system)
 
         elif self.provider == "Ollama":
-            # from langchain_ollama.llms import OllamaLLM
-            # if not self.llm_is_vlm:
-            #     self.model = OllamaLLM(
-            #         model=self.model_name,
-            #         temperature=self.temperature,
-            #     )
             if self.is_chat:
                 self.prompt_template = ChatPromptTemplate.from_messages(
                     [("system", self.prompt_system), ("user", "{content}")]
@@ -143,12 +132,6 @@ class LLM:
             )
             from langchain_huggingface import HuggingFacePipeline
 
-            # check if NVIDIA GPU is available
-            # print(
-            #     f"LLM {self.model_name} runs on {torch.device('cuda' if torch.cuda.is_available() else 'cpu')}"
-            # )
-            # # Add HF_HUB_DISABLE_SYMLINKS_WARNING environment variable to avoid warning
-            # os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
             # Set the seed for reproducibility
             torch.random.manual_seed(0)
 
@@ -249,8 +232,6 @@ class LLM:
             end = time.perf_counter()
             print(f"LLM: {self.model_name} Inference time = {end - start}s")
             print(f"LLM Metrics = {json.dumps(final_metrics, sort_keys=True)}")
-            # print(f"LLM Prompt = {full_prompt}")
-            # print(f"LLM Response = {output.strip()}")
             return output.strip()
         else:
             chain = self.prompt_template | self.model | StrOutputParser()

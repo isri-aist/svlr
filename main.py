@@ -8,7 +8,6 @@ from controller.controller import Controller
 
 os.environ["TORCH_CUDNN_SDPA_ENABLED"] = "1"
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
-import torch
 
 import cv2
 import gradio as gr
@@ -31,8 +30,6 @@ class SVLR:
         self.perception_pipeline_is_running = False
         self.frequency = 40.0  # Hz
         self.time_step = 1.0 / self.frequency
-        # self.action_counter = 0
-        # self.action_size = 0
 
         self.user_prompt = ""
         self.last_user_prompt = ""
@@ -265,7 +262,6 @@ class SVLR:
             self.controller.action_run(
                 self.llm_output,
                 self.objects_found,
-                user_instruction=self.user_prompt,
             )
 
         action_size, _ = self.controller.action_counter()
@@ -751,7 +747,7 @@ class SVLR:
                     gr.Markdown("### 🧠 Language Reasoning")
                     self.user_prompt = gr.Textbox(
                         label="User Command",
-                        placeholder='e.g., Pick up the red cup / [{"action": "move_to", "parameters": ["person"]}]',
+                        placeholder='e.g., Pick up the red cup / [{"action": "press", "parameters": ["red button"]}]',
                     )
                     run_llm_button = gr.Button("Run LLM 🔄")
                     by_pass_button = gr.Button(

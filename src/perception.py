@@ -39,9 +39,7 @@ from src.perception_candidate_refinement import (
 from src.perception_debug import PerceptionOverlayRenderer
 from src.perception_geometry import (
     bbox_area,
-    bbox_iou,
     centroid_and_bbox,
-    color_match_score,
     mask_iou,
     mask_to_uint8,
     resize_mask_to_shape,
@@ -285,7 +283,6 @@ class Perception:
         self.inference_sessions = {}
         self.session_reset_interval = 100
         self.local_frame_idx = {}
-        self.edgetam_session = None
 
         # Kept for historical logs/UI.
         self.seg_model_name = self._get_segmentation_backend().name
@@ -782,10 +779,6 @@ class Perception:
                     sx1 = x0 + width * (index + 1) / count
                     sy0, sy1 = y0, y1
                     center = [(sx0 + sx1) / 2.0, (y0 + y1) / 2.0]
-                    axis_pixels = [
-                        [center[0], y0 + 0.28 * height],
-                        [center[0], y0 + 0.72 * height],
-                    ]
                     labels = (
                         ["left", "right"]
                         if count == 2
@@ -798,10 +791,6 @@ class Perception:
                     sy0 = y0 + height * index / count
                     sy1 = y0 + height * (index + 1) / count
                     center = [(x0 + x1) / 2.0, (sy0 + sy1) / 2.0]
-                    axis_pixels = [
-                        [x0 + 0.28 * width, center[1]],
-                        [x0 + 0.72 * width, center[1]],
-                    ]
                     labels = (
                         ["top", "bottom"]
                         if count == 2
@@ -812,16 +801,8 @@ class Perception:
 
                 sub_bbox = [sx0, sy0, sx1, sy1]
                 position = self._world_pose_at_pixel(center, bbox=sub_bbox)
-                start = self._world_pose_at_pixel(axis_pixels[0], bbox=sub_bbox)
-                end = self._world_pose_at_pixel(axis_pixels[1], bbox=sub_bbox)
                 if position is None:
                     continue
-                axis_heading = None
-                if start is not None and end is not None:
-                    axis = np.asarray(end[:2]) - np.asarray(start[:2])
-                    axis_norm = float(np.linalg.norm(axis))
-                    if np.isfinite(axis).all() and axis_norm > 0.002:
-                        axis_heading = (axis / axis_norm).astype(float).tolist()
                 label = f"{labels[index]} slot"
                 subregions.append(
                     {
@@ -829,7 +810,6 @@ class Perception:
                         "robot_xyz": position,
                         "pixel": [float(center[0]), float(center[1])],
                         "bbox": [float(value) for value in sub_bbox],
-                        "axis_heading_xy": axis_heading,
                     }
                 )
 

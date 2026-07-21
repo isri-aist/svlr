@@ -68,7 +68,6 @@ python -u main.py \
   --candidate-refinement-prompt-file "$REGION_PROMPT" \
   --candidate-context-prompt-file "$CONTEXT_PROMPT" \
   --candidate-audit-prompt-file "$AUDIT_PROMPT" \
-  --candidate-refinement-crop-long-side "${SVLR_CANDIDATE_REFINEMENT_CROP_LONG_SIDE:-256}" \
   --separate-nested-candidates \
   --enable-scene-graph \
   --scene-graph-near-distance-m "${SVLR_SCENE_GRAPH_NEAR_DISTANCE_M:-0.16}" \

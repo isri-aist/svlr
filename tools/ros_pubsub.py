@@ -1,21 +1,12 @@
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import Image
-from cv_bridge import CvBridge
-from std_msgs.msg import Bool
-from svlr_msgs.msg import Action, Actions  # Assuming these are custom messages
-from geometry_msgs.msg import Pose
 from rclpy.task import Future
-from sensor_msgs.msg import Image
 
-import rclpy
-from rclpy.node import Node
-from rclpy.task import Future
-from sensor_msgs.msg import Image, PointCloud2
-from sensor_msgs_py import point_cloud2
 from cv_bridge import CvBridge
-from sensor_msgs.msg import CameraInfo
-import struct
+from geometry_msgs.msg import Pose
+from sensor_msgs.msg import Image
+from std_msgs.msg import Bool
+from svlr_msgs.msg import Action, Actions
 
 
 class RosPubSub(Node):
@@ -77,7 +68,6 @@ class RosPubSub(Node):
         ]
 
     def callback(self, msg):
-        # self.get_logger().info(f"Received on {self.subscription.topic_name}: {msg.data}")
         self.message_received = True
 
     def get_camera_image_ros(self, timeout_sec=5.0):
@@ -105,67 +95,21 @@ class RosPubSub(Node):
 
     def get_pointcloud_message(self, timeout_sec=5.0):
         """
-        Waits for a PointCloud2 message from the RealSense camera.
+        Point-cloud access is not available through this helper.
         """
-        # NO STABLE
         return None
-        future = Future()
-
-        def callback(msg):
-            if not future.done():
-                future.set_result(msg)
-
-        sub = self.create_subscription(
-            PointCloud2, self.camera_points_topic, callback, 10
-        )
-        rclpy.spin_until_future_complete(self, future, timeout_sec=timeout_sec)
-        self.destroy_subscription(sub)
-
-        if not future.done():
-            self.get_logger().error(
-                f"Timeout waiting for PointCloud2 on topic: {self.camera_points_topic}"
-            )
-            return None
-
-        return future.result()
 
     def get_3d_point_from_pixel(self, pointcloud_msg, u, v):
         """
-        Given a pixel coordinate (u, v) in the organized point cloud, returns (x, y, z).
+        Point-cloud projection is not available through this helper.
         """
-        # NO STABLE
         return None
-        try:
-            width = pointcloud_msg.width
-            height = pointcloud_msg.height
-            point_step = pointcloud_msg.point_step
-            row_step = pointcloud_msg.row_step
-
-            # Safety check
-            if u < 0 or v < 0 or u >= width or v >= height:
-                self.get_logger().warn(
-                    f"Pixel coordinate out of bounds: ({u}, {v}), pointcloud size: ({width}, {height})"
-                )
-                return None
-
-            # Compute index of the pixel in the data array
-            index = v * row_step + u * point_step
-
-            # Extract bytes for x, y, z (float32)
-            data = pointcloud_msg.data[index : index + 12]
-            x, y, z = struct.unpack("fff", data)
-            return (x, y, z)
-
-        except Exception as e:
-            self.get_logger().error(f"Error extracting 3D point: {e}")
-            return None
 
     def send_actions(self, action_list):
         action_msg_list = []
 
         for action_dict in action_list:
             action_msg = Action()
-            # self.get_logger().info(f"target pos x,y,z: {action_dict['pos_end_effector'][:3]}")
             action_msg.pose.position.x = float(action_dict["pos_end_effector"][0])
             action_msg.pose.position.y = float(action_dict["pos_end_effector"][1])
             action_msg.pose.position.z = float(action_dict["pos_end_effector"][2])
@@ -182,7 +126,6 @@ class RosPubSub(Node):
         actions_msg.actions = action_msg_list
 
         self.publisher_.publish(actions_msg)
-        # self.get_logger().info("Published Actions")
 
     def end_action_received(self):
         return self.message_received

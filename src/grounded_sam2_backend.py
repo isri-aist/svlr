@@ -18,7 +18,6 @@ import os
 import sys
 import tempfile
 from contextlib import nullcontext
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,15 +25,6 @@ import numpy as np
 import torch
 from PIL import Image
 from torchvision.ops import box_convert
-
-
-@dataclass
-class GroundedSAM2Result:
-    masks: np.ndarray
-    scores: np.ndarray
-    boxes: np.ndarray
-    labels: list[str]
-
 
 class GroundedSAM2Backend:
     """Text-prompted detection with GroundingDINO followed by SAM2 masks.

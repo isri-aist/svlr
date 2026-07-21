@@ -4,7 +4,27 @@ __pycache__/
 .idea/
 *.pyc
 .vscode/
+.pytest_cache/
+.ruff_cache/
 
 # Project
 camera_calibration/images/*
 camera_calibration/output/*
+
+# Local tests and agent-only instructions
+/tests/
+/scripts/test_*.py
+/AGENTS.md
+CODEX*
+Codex*
+codex*
+
+# Generated debug and perception-lab outputs
+/manual_logs/
+/debug_images/
+/pictures/plot.png
+/diagnostics/perception_lab/*/
+!/diagnostics/perception_lab/prompts/
+!/diagnostics/perception_lab/prompts/**
+!/diagnostics/perception_lab/tools/
+!/diagnostics/perception_lab/tools/*.py

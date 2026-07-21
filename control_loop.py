@@ -243,7 +243,6 @@ class ControlLoop:
         self.action_run(
             llm_output,
             environment_description_list,
-            user_instruction=user_input,
         )
         print(f"Generated actions:\n{self.get_actions()}")
         return self.get_actions(), llm_output
@@ -263,12 +262,10 @@ class ControlLoop:
         self,
         llm_output: str,
         environment_description_list: List[Entity],
-        user_instruction: str | None = None,
     ):
         self.action.run(
             llm_output,
             environment_description_list,
-            user_instruction=user_instruction,
         )
 
     def reset_session(self):

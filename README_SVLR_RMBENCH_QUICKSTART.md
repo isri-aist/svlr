@@ -87,7 +87,7 @@ SVLR needs:
 - Ollama running locally.
 - Ollama models used by the launcher:
   - `qwen3-vl:8b` for visual object parsing.
-  - `qwen3.5:4b` for LLM planning.
+  - `qwen3.5:9b` for LLM planning.
 - Grounded-SAM-2 checkout and checkpoints.
 
 RMBench needs:
@@ -127,7 +127,7 @@ Start Ollama, then pull or run the models:
 
 ```bash
 ollama run qwen3-vl:8b
-ollama run qwen3.5:4b
+ollama run qwen3.5:9b
 ```
 
 Check that both are available:
@@ -241,7 +241,7 @@ press primitive closes the gripper.
 ### SVLR connects but produces no action
 
 Check the SVLR terminal for VLM/LLM exceptions. Also confirm Ollama is running
-and that `qwen3-vl:8b` and `qwen3.5:4b` are available.
+and that `qwen3-vl:8b` and `qwen3.5:9b` are available.
 
 ### Grounded-SAM-2 sees duplicates or wrong masks
 

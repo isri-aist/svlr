@@ -42,12 +42,10 @@ import contextlib
 import math
 import threading
 import time
-from io import BytesIO
 from typing import Any
 import scipy
 
 import cv2 as cv
-import numpy as np
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse

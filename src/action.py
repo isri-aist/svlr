@@ -1,4 +1,3 @@
-import time
 import copy
 from actions.call_actions import call_robot_class
 from src.entity import Entity
@@ -39,7 +38,6 @@ class ActionManager:
         self.robot_action_class = call_robot_class(self.robot_info["robot_name"])
         if hasattr(self.robot_action_class, "set_runtime_context"):
             self.robot_action_class.set_runtime_context(perception=perception)
-        self.perception = perception
         self.world_memory = world_memory or WorldMemory()
         self.pending_memory_updates = []
 
@@ -75,7 +73,6 @@ class ActionManager:
         self,
         action_text: str,
         environment_description_list: List[Entity],
-        user_instruction: str | None = None,
     ):
         action_list = []
         self.pending_memory_updates = []
@@ -118,11 +115,6 @@ class ActionManager:
                 planning_entities,
             )
 
-        self._apply_explicit_orientation_constraint(
-            action_list,
-            user_instruction=user_instruction,
-        )
-
         if not action_list:
             print("No executable robot actions in LLM response.")
             self.robot_action_class.reset_actions()
@@ -147,92 +139,6 @@ class ActionManager:
             self.robot_action_class.add_actions(executable_action["action"], *param)
 
         self.robot_action_class.action_finished = False
-
-    @staticmethod
-    def _instruction_requires_opposite_orientations(user_instruction: str | None):
-        """Return whether natural language explicitly requires orientation contrast."""
-        return bool(
-            re.search(
-                r"\b(?:different|opposite|reversed|contrasting)\s+orientations?\b",
-                str(user_instruction or ""),
-                flags=re.IGNORECASE,
-            )
-        )
-
-    def _apply_explicit_orientation_constraint(
-        self,
-        action_list: list[dict],
-        user_instruction: str | None,
-    ):
-        """Map an explicit two-object orientation contrast to action metadata.
-
-        The LLM still selects the objects and observed destination subregions. This
-        generic executable-plan normalization only makes the already-supported
-        orientation modifier reliable when the instruction explicitly requests two
-        different/opposite orientations and the plan contains exactly two subregion
-        placements.
-        """
-        if not self._instruction_requires_opposite_orientations(user_instruction):
-            return
-
-        subregion_destinations = []
-        for item in action_list:
-            if item.get("action") != "pick_and_place":
-                continue
-            params = item.get("param") or []
-            if len(params) < 2:
-                continue
-            destination = params[1]
-            if bool(getattr(destination, "is_destination_subregion", False)):
-                subregion_destinations.append(destination)
-
-        # "Opposite" is unambiguous for a pair. Do not guess a multi-object
-        # orientation pattern when the command or plan contains more placements.
-        if len(subregion_destinations) != 2:
-            print(
-                "[orientation constraint] explicit contrast not normalized: "
-                f"resolved_subregion_placements={len(subregion_destinations)}"
-            )
-            return
-
-        reversed_destinations = []
-        for destination in subregion_destinations:
-            metadata = getattr(destination, "debug_metadata", {}).get(
-                "destination_subregion", {}
-            )
-            try:
-                delta = float(metadata.get("orientation_delta_degrees", 0.0))
-            except (TypeError, ValueError):
-                delta = 0.0
-            if abs(delta) >= 90.0:
-                reversed_destinations.append(destination)
-
-        if len(reversed_destinations) == 1:
-            print(
-                "[orientation constraint] explicit contrast already represented "
-                "by exactly one reversed subregion destination"
-            )
-            return
-        if reversed_destinations:
-            print(
-                "[orientation constraint] ambiguous plan not normalized: "
-                f"reversed_subregion_placements={len(reversed_destinations)}"
-            )
-            return
-
-        destination = subregion_destinations[-1]
-        metadata = destination.debug_metadata["destination_subregion"]
-        metadata["orientation_delta_degrees"] = 180.0
-        if not re.search(
-            r"\b(?:reversed|opposite) orientation\b",
-            str(destination.name),
-            flags=re.IGNORECASE,
-        ):
-            destination.name = f"{destination.name} with reversed orientation"
-        print(
-            "[orientation constraint] applied explicit two-object contrast to "
-            f"destination={destination.name!r}"
-        )
 
     def _validate_executable_plan(self, action_list: list[dict]) -> list[str]:
         errors = []
@@ -291,8 +197,8 @@ class ActionManager:
             for name, slot in remembered_arrangement.items()
             if name in picked_names and slot.endswith(" initial position")
         }
-        # Keep the full mapping for checked-arrangement cycle detection. Only
-        # ``occupied`` above is restricted to manipulated objects.
+        # Keep the full mapping while ``occupied`` above is restricted to
+        # manipulated objects.
         current_slots = dict(remembered_arrangement)
         for name in picked_names:
             current_slots.setdefault(name, f"{name} initial position")
@@ -324,29 +230,6 @@ class ActionManager:
             occupied[destination_name] = pick_name
             current_slots[pick_name] = destination_name
 
-        # A check/press is the boundary at which WorldMemory records a tested
-        # arrangement. Reject a plan whose simulated final symbolic mapping has
-        # already been checked, so a stochastic planner cannot waste robot
-        # motion by cycling between known configurations. This is generic state
-        # validation: it neither chooses the next arrangement nor reads task
-        # names, simulator goals, or validator state.
-        pressed_targets = {
-            getattr((item.get("param") or [None])[0], "name", None)
-            for item in action_list
-            if item.get("action") == "press" and item.get("param")
-        }
-        pressed_targets.discard(None)
-        if pressed_targets and self.world_memory.checked_arrangements:
-            final_arrangement = {
-                name: slot
-                for name, slot in current_slots.items()
-                if name not in pressed_targets and slot is not None
-            }
-            if final_arrangement in self.world_memory.checked_arrangements:
-                errors.append(
-                    "final symbolic arrangement was already followed by the "
-                    "requested check action"
-                )
         return errors
 
     def _remember_pending_action(self, action_name: str, parameters):
@@ -696,47 +579,6 @@ class ActionManager:
             pick_entity,
             position_override=planned_pos,
         )
-
-        place_quaternion_fn = getattr(
-            self.robot_action_class,
-            "_place_quaternion",
-            None,
-        )
-        if callable(place_quaternion_fn):
-            try:
-                planned_quaternion = [
-                    float(value)
-                    for value in place_quaternion_fn(destination_entity, pick_entity)
-                ]
-            except (TypeError, ValueError):
-                planned_quaternion = None
-            if planned_quaternion is not None and len(planned_quaternion) == 4:
-                updated.debug_metadata["work_quaternion"] = planned_quaternion
-
-        symbolic_pose_fn = getattr(
-            self.robot_action_class,
-            "_is_symbolic_object_pose",
-            None,
-        )
-        heading_fn = getattr(
-            self.robot_action_class,
-            "_entity_heading_xy",
-            None,
-        )
-        if (
-            callable(symbolic_pose_fn)
-            and callable(heading_fn)
-            and symbolic_pose_fn(destination_entity)
-        ):
-            target_heading = heading_fn(destination_entity)
-            if target_heading is not None:
-                stats = dict(getattr(updated, "world_xyz_stats", {}) or {})
-                stats["oriented_heading_xy"] = [
-                    float(target_heading[0]),
-                    float(target_heading[1]),
-                ]
-                updated.world_xyz_stats = stats
-                updated.debug_metadata["world_xyz_stats"] = dict(stats)
         updated.scene_relations = [
             {
                 "type": "planned_on_or_near",
@@ -770,26 +612,6 @@ class ActionManager:
             else:
                 entity.reset_tracking()
 
-        # # Check if the involved entity is still tracked
-        # if matched_entity is None or not matched_entity.found:
-        #     entity_involved.found = False
-        #     try_count = 0
-        #     while not entity_involved.found and try_count < self.max_try_to_find_entity:
-        #         print(f"Entity {entity_involved.name} lost, trying to find it again ({try_count+1}/{self.max_try_to_find_entity})...")
-        #         if self.perception.segment_one_entity(entity_involved.name):
-        #             print(f"Entity {entity_involved.name} found again.")
-        #         else:
-        #             print(f"Entity {entity_involved.name} not found, please adjust the camera.")
-        #             time.sleep(1)  # Wait before trying again
-        #         try_count += 1
-        #     if not entity_involved.found:
-        #         print(f"Failed to find entity {entity_involved.name} after {self.max_try_to_find_entity} attempts. Resetting action.")
-        #         self.robot_action_class.reset_action()
-        #         return False, environment_description_list
-        #     else:
-        #         matched_entity = next((ent for ent in environment_description_list if ent.name == entity_involved.name), None)
-
-        # print(f'Entity {entity_involved.name}, pos: {matched_entity.robot_frame_pos}, found: {matched_entity.found}')
         # Update the entity involved in the action with the latest perception results
         self.robot_action_class.sync_action(matched_entity)
 
@@ -951,15 +773,6 @@ class ActionManager:
         environment_description_list: List[Entity],
     ) -> Optional[Entity]:
         """Resolve an observed destination subregion without task knowledge."""
-        reversed_orientation = bool(
-            re.search(r"\b(?:reversed|opposite) orientation\b", target_norm)
-        )
-        destination_text = re.sub(
-            r"\s+(?:with\s+)?(?:reversed|opposite) orientation\b",
-            "",
-            target_norm,
-        ).strip()
-
         for entity in environment_description_list or []:
             subregions = getattr(entity, "debug_metadata", {}).get(
                 "destination_subregions", []
@@ -977,7 +790,7 @@ class ActionManager:
                     f"{label} of {entity_name}",
                     f"{entity_name} {label}",
                 }
-                if destination_text not in accepted:
+                if target_norm not in accepted:
                     continue
                 position = subregion.get("robot_xyz")
                 try:
@@ -988,8 +801,6 @@ class ActionManager:
                     return None
 
                 canonical_name = f"{subregion.get('label')} of {entity.name}"
-                if reversed_orientation:
-                    canonical_name += " with reversed orientation"
                 destination = self._clone_entity_for_plan(
                     entity,
                     name_override=canonical_name,
@@ -1002,26 +813,11 @@ class ActionManager:
                     "robot_xyz": position,
                     "pixel": subregion.get("pixel"),
                     "bbox": subregion.get("bbox"),
-                    "axis_heading_xy": subregion.get("axis_heading_xy"),
-                    "orientation_delta_degrees": (
-                        180.0 if reversed_orientation else 0.0
-                    ),
                 }
-                axis = subregion.get("axis_heading_xy")
-                try:
-                    axis = [float(axis[0]), float(axis[1])]
-                except (TypeError, ValueError, IndexError):
-                    axis = None
-                if axis is not None and all(math.isfinite(value) for value in axis):
-                    stats = dict(getattr(destination, "world_xyz_stats", {}) or {})
-                    stats["principal_axis_xy"] = axis
-                    destination.world_xyz_stats = stats
-                    destination.debug_metadata["world_xyz_stats"] = dict(stats)
                 print(
                     "[visible destination resolve] "
                     f"request={target_norm!r} parent={entity.name!r} "
-                    f"label={subregion.get('label')!r} xyz={position} "
-                    f"reversed={reversed_orientation}"
+                    f"label={subregion.get('label')!r} xyz={position}"
                 )
                 return destination
         return None
@@ -1056,19 +852,6 @@ class ActionManager:
                     "symbol": symbol,
                 },
             )
-            record = self.world_memory.objects.get(base_entity.name)
-            if symbol == "initial" and record is not None:
-                initial_heading = getattr(record, "initial_heading_xy", None)
-                if initial_heading is not None:
-                    stats = dict(
-                        getattr(symbolic_entity, "world_xyz_stats", {}) or {}
-                    )
-                    stats["oriented_heading_xy"] = [
-                        float(initial_heading[0]),
-                        float(initial_heading[1]),
-                    ]
-                    symbolic_entity.world_xyz_stats = stats
-                    symbolic_entity.debug_metadata["world_xyz_stats"] = dict(stats)
             return symbolic_entity
         return None
 

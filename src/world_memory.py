@@ -22,20 +22,15 @@ class ObjectMemory:
     previous_position_robot: Optional[Position] = None
     current_position_robot: Optional[Position] = None
     final_position_robot: Optional[Position] = None
-    # Geometry stays private to Python, like metric positions. It lets symbolic
-    # initial poses preserve an observed planar orientation without exposing
-    # coordinates or simulator state to the language model.
-    initial_heading_xy: Optional[Position] = None
-    current_heading_xy: Optional[Position] = None
     relations: List[Dict[str, str]] = field(default_factory=list)
 
 
 class WorldMemory:
     """Minimal world memory for SVLR.
 
-    This PR only stores observations and completed high-level action history. It
-    does not resolve symbolic destinations, execute invisible objects, infer
-    occlusions, or add Python-side semantic reasoning.
+    It stores observations and completed high-level action history. It does not
+    resolve symbolic destinations, execute invisible objects, infer occlusions,
+    or add Python-side semantic reasoning.
     """
 
     SCHEMA = "svlr_world_memory_v1"
@@ -45,7 +40,6 @@ class WorldMemory:
         self.last_successful_action: Optional[Dict[str, str]] = None
         self.last_successful_pick_and_place: Optional[Dict[str, str]] = None
         self.completed_action_history: List[Dict[str, str]] = []
-        self.checked_arrangements: List[Dict[str, str]] = []
         self.rejected_plans: List[Dict[str, object]] = []
 
     # ------------------------------------------------------------------
@@ -90,12 +84,6 @@ class WorldMemory:
             if record.initial_position_robot is None:
                 record.initial_position_robot = position.copy()
             record.current_position_robot = position.copy()
-
-            heading = self._heading_from_entity(entity)
-            if heading is not None:
-                if record.initial_heading_xy is None:
-                    record.initial_heading_xy = heading.copy()
-                record.current_heading_xy = heading.copy()
 
             # If the object is observed by the camera, the last known final pose
             # is also camera-confirmed again.
@@ -157,19 +145,15 @@ class WorldMemory:
         )
 
     def apply_successful_press(self, target_name: str):
-        target_record = self.get_or_create(target_name)
         self.last_successful_action = {
             "action": "press",
-            "target": target_record.name,
+            "target": target_name.strip(),
         }
         self._append_bounded(
             self.completed_action_history,
             dict(self.last_successful_action),
             limit=48,
         )
-        arrangement = self._current_symbolic_arrangement(exclude={target_record.name})
-        if arrangement and arrangement not in self.checked_arrangements:
-            self._append_bounded(self.checked_arrangements, arrangement, limit=16)
 
     def apply_successful_pick_up(
         self,
@@ -214,17 +198,16 @@ class WorldMemory:
         if rejected not in self.rejected_plans:
             self._append_bounded(self.rejected_plans, rejected, limit=8)
 
-    def _current_symbolic_arrangement(self, exclude=None) -> Dict[str, str]:
+    def _current_symbolic_arrangement(self) -> Dict[str, str]:
         """Describe current poses only in terms of camera-observed initial slots."""
-        excluded = set(exclude or [])
         initial_slots = {
             name: record.initial_position_robot
             for name, record in self.objects.items()
-            if record.initial_position_robot is not None and name not in excluded
+            if record.initial_position_robot is not None
         }
         arrangement = {}
         for name, record in sorted(self.objects.items()):
-            if name in excluded or record.current_position_robot is None:
+            if record.current_position_robot is None:
                 continue
             nearest_name = None
             nearest_distance = None
@@ -245,37 +228,6 @@ class WorldMemory:
             else:
                 arrangement[name] = "other observed workspace position"
         return arrangement
-
-    def unchecked_neighbor_arrangements(self) -> List[Dict[str, str]]:
-        """Return unchecked states reachable by exchanging one object pair.
-
-        This is a compact symbolic state-space description for the LLM, not an
-        action plan. Participants come only from an arrangement previously
-        observed and checked through normal execution; no task metadata,
-        simulator goal, or validator state is consulted.
-        """
-        if not self.checked_arrangements:
-            return []
-        participant_names = sorted(self.checked_arrangements[-1])
-        current_all = self._current_symbolic_arrangement()
-        if any(name not in current_all for name in participant_names):
-            return []
-        current = {name: current_all[name] for name in participant_names}
-        candidates = []
-        for first_index, first_name in enumerate(participant_names):
-            for second_name in participant_names[first_index + 1 :]:
-                candidate = dict(current)
-                candidate[first_name], candidate[second_name] = (
-                    candidate[second_name],
-                    candidate[first_name],
-                )
-                if (
-                    candidate != current
-                    and candidate not in self.checked_arrangements
-                    and candidate not in candidates
-                ):
-                    candidates.append(candidate)
-        return candidates
 
     @staticmethod
     def _append_bounded(items: List[dict], item: dict, limit: int):
@@ -320,8 +272,6 @@ class WorldMemory:
             "last_successful_pick_and_place": self.last_successful_pick_and_place,
             "completed_action_history": list(self.completed_action_history),
             "current_arrangement": self._current_symbolic_arrangement(),
-            "unchecked_neighbor_arrangements": self.unchecked_neighbor_arrangements(),
-            "checked_arrangements": list(self.checked_arrangements),
             "rejected_plans": list(self.rejected_plans),
         }
 
@@ -335,19 +285,9 @@ class WorldMemory:
             )
         else:
             occupancy_lines = "- None"
-        unchecked_neighbors = prompt_json["unchecked_neighbor_arrangements"]
-        if unchecked_neighbors:
-            neighbor_lines = "\n".join(
-                f"- {json.dumps(candidate, ensure_ascii=False, sort_keys=True)}"
-                for candidate in unchecked_neighbors
-            )
-        else:
-            neighbor_lines = "- None available yet"
         return (
             "Current symbolic slot occupancy (use these exact slot names for the next exchange):\n"
             f"{occupancy_lines}\n\n"
-            "Unchecked one-exchange final arrangements (choose one final mapping exactly):\n"
-            f"{neighbor_lines}\n\n"
             "World memory JSON:\n"
             "```json\n"
             f"{json.dumps(prompt_json, ensure_ascii=False, indent=2)}\n"
@@ -386,20 +326,3 @@ class WorldMemory:
             return [float(value) for value in list(position)[:3]]
         except (TypeError, ValueError):
             return None
-
-    @staticmethod
-    def _heading_from_entity(entity: object) -> Optional[Position]:
-        stats = getattr(entity, "world_xyz_stats", None)
-        if not isinstance(stats, dict):
-            return None
-        heading = stats.get("oriented_heading_xy")
-        try:
-            values = [float(value) for value in list(heading)[:2]]
-        except (TypeError, ValueError):
-            return None
-        if len(values) != 2:
-            return None
-        norm = (values[0] ** 2 + values[1] ** 2) ** 0.5
-        if norm <= 0.0:
-            return None
-        return [values[0] / norm, values[1] / norm]

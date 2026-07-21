@@ -22,8 +22,6 @@
     "x": [-0.32, 0.32],
     "y": [-0.28, 0.10]
   },
-  "asymmetric_grasp_reference_heading_xy": [0.0, 1.0],
-  "oriented_grasp_min_anisotropy": 1.15,
   "grasp_affordance_geometry": {
     "source": "franka-panda URDF joint limits and collision finger mesh",
     "max_opening_m": 0.08,
@@ -100,13 +98,10 @@
   "high_z_m": 0.985244835,
   "return_to_init_after_press": true,
   "return_to_init_after_pick_and_place": true,
-  "orientation_policy": "RMBench-only profile. Work waypoints keep the init_pose quaternion so the wrist/gripper stays straight. Real PANDA profile is untouched.",
   "press_position_offset_m": [
     0.0,
     0.0,
     0.0
   ],
-  "eye_to_hand_note": "Ignored when RMBench bridge provides per-pixel world_xyz_npy_b64. Kept only as a legacy fallback required by SVLR config loading.",
-  "work_quaternion_mode": "init_pose",
-  "work_quaternion_source": "init_pose.pos_end_effector[3:7]"
+  "eye_to_hand_note": "Ignored when the RMBench bridge provides per-pixel world_xyz_npy_b64. Kept as a legacy calibration fallback when aligned world coordinates are unavailable."
 }

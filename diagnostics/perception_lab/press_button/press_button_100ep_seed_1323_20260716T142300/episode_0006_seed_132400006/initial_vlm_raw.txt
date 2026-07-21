@@ -1,9 +1,0 @@
-{
-  "objects": [
-    "left numbercard 6",
-    "right numbercard 3",
-    "left red button",
-    "middle red button",
-    "right red button"
-  ]
-}

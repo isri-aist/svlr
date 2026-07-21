@@ -1,5 +1,3 @@
-import json
-
 import requests
 
 from controller.action_transport import ActionSendGate, normalize_action_payload
@@ -31,7 +29,6 @@ class WebRobotController(RobotController):
         remote_rgbd_min_interval: float = 0.12,
     ):
         self.base_url = base_url.rstrip("/")
-        self._end_action = False
         self._action_send_gate = ActionSendGate()
 
         if use_local_camera:

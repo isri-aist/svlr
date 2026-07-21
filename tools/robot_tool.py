@@ -194,9 +194,8 @@ class RobotCamera:
                 "z_visible_q99_m": float(z_q99),
                 "z_visible_extent_m": float(max(0.0, z_q99 - z_q01)),
             }
-            # Estimate an oriented planar heading for asymmetric objects. PCA
-            # supplies the long axis; the broader end of a T-like silhouette
-            # disambiguates its sign. Symmetric objects intentionally omit it.
+            # Use planar shape asymmetry only to move the grasp point away from a
+            # broad cap and toward the object's narrow section.
             if pts.shape[0] >= 30:
                 xy = pts[:, :2].astype(np.float64)
                 center_xy = np.nanmedian(xy, axis=0)
@@ -226,22 +225,11 @@ class RobotCamera:
                         low_width, high_width = high_width, low_width
                     anisotropy = major_value / max(minor_value, 1e-9)
                     end_ratio = high_width / max(low_width, 1e-6)
-                    # The PCA axis is useful even when its sign cannot be inferred
-                    # (for example, a visually symmetric cylinder).  Keep that
-                    # unsigned axis separate from ``oriented_heading_xy``, whose
-                    # sign is only emitted for asymmetric silhouettes.
-                    if anisotropy >= 1.15:
-                        stats["principal_axis_xy"] = major_axis.astype(float).tolist()
-                        stats["principal_axis_anisotropy"] = float(anisotropy)
                     if anisotropy >= 1.15 and end_ratio >= 1.15:
-                        stats["oriented_heading_xy"] = major_axis.astype(float).tolist()
-                        stats["heading_anisotropy"] = float(anisotropy)
-                        stats["heading_end_width_ratio"] = float(end_ratio)
                         # A center-of-mask grasp can land on the broad cap of a
                         # strongly asymmetric object. Use the middle of its
-                        # narrow section instead. Because the heading points to
-                        # the broad end, low longitudinal projections select the
-                        # opposite stem while staying away from its extreme tip.
+                        # narrow section instead. Low longitudinal projections
+                        # select the stem while staying away from its extreme tip.
                         if anisotropy >= 1.30 and end_ratio >= 1.50:
                             p05, p30 = np.nanpercentile(projection, [5, 30])
                             narrow_indices = (projection >= p05) & (projection <= p30)
