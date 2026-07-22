@@ -28,3 +28,6 @@ codex*
 !/diagnostics/perception_lab/prompts/**
 !/diagnostics/perception_lab/tools/
 !/diagnostics/perception_lab/tools/*.py
+# pixi environments
+.pixi/*
+!.pixi/config.toml

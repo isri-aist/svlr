@@ -1,0 +1,44 @@
+[workspace]
+authors = ["Raphael Druon <raphdruon@gmail.com>"]
+channels = ["conda-forge"]
+name = "svlr_alec"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[tasks]
+setup = "ollama pull granite3.2-vision; ollama pull qwen3.5:9b; ollama pull qwen3-vl:8b"
+
+[dependencies]
+python = ">=3.10,<3.13"
+python-dotenv = "*"
+langchain = "*"
+langchain-openai = "*"
+langchain-huggingface = "*"
+numpy = "*"
+scipy = "*"
+pytorch = "*"
+sentence-transformers = "*"
+transformers = "*"
+bitsandbytes = "*"
+accelerate = "*"
+torchvision = "*"
+peft = "*"
+einops = "*"
+timm = "*"
+packaging = "*"
+wheel = "*"
+# flash-attn = "*"
+sentencepiece = "*"
+matplotlib = "*"
+opencv = "*"
+scikit-image = "*"
+requests = "*"
+gradio = "*"
+gradio-client = "*"
+fastapi = "*"
+uvicorn = "*"
+pydantic = "*"
+pyyaml = "*"
+huggingface_hub = "*"
+pytest = "*"
+ollama = ">=0.30.4,<0.31"
