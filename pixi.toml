@@ -2,21 +2,24 @@
 authors = ["Raphael Druon <raphdruon@gmail.com>"]
 channels = ["conda-forge"]
 name = "svlr_alec"
-platforms = ["linux-64"]
+platforms = [{ platform = "linux-64", cuda = "12" }]
 version = "0.1.0"
 
 [tasks]
-setup = "ollama pull granite3.2-vision; ollama pull qwen3.5:9b; ollama pull qwen3-vl:8b"
+setup = "bash scripts/setup_svlr.sh"
 
 [dependencies]
 python = ">=3.10,<3.13"
+cuda-toolkit = "12.*"
+cuda-nvcc    = "*"
+pytorch-gpu = "*"
+
 python-dotenv = "*"
 langchain = "*"
 langchain-openai = "*"
 langchain-huggingface = "*"
 numpy = "*"
 scipy = "*"
-pytorch = "*"
 sentence-transformers = "*"
 transformers = "*"
 bitsandbytes = "*"
@@ -27,7 +30,6 @@ einops = "*"
 timm = "*"
 packaging = "*"
 wheel = "*"
-# flash-attn = "*"
 sentencepiece = "*"
 matplotlib = "*"
 opencv = "*"
@@ -42,3 +44,10 @@ pyyaml = "*"
 huggingface_hub = "*"
 pytest = "*"
 ollama = ">=0.30.4,<0.31"
+
+# [pypi-options]
+# no-build-isolation = ["groundingdino"]
+
+# [pypi-dependencies]
+# sam-2 = { path = "third_party/Grounded-SAM-2", editable = true }
+# groundingdino = { path = "third_party/Grounded-SAM-2/grounding_dino", editable = true }
