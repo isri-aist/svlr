@@ -4,3 +4,7 @@
 [submodule "third_party/Grounded-SAM-2"]
 	path = third_party/Grounded-SAM-2
 	url = https://github.com/IDEA-Research/Grounded-SAM-2.git
+[submodule "benchmark/RMBENCH"]
+	path = benchmark/RMBENCH
+	url = git@github.com:norips/RMBench.git
+	branch = SVLR

@@ -28,7 +28,12 @@ if command -v ollama >/dev/null 2>&1; then
     ollama pull qwen3-vl:8b
     ollama pull qwen3.5:4b
 else
-  echo "[SVLR setup] WARNING: ollama command not found. Install Ollama before running SVLR."
+    echo "[SVLR setup] WARNING: ollama command not found. Installing Ollama..."
+    mkdir -p $ROOT_DIR/vendor && cd $ROOT_DIR/vendor && curl -fsSL https://ollama.com/download/ollama-linux-amd64.tar.zst -o ollama.tgz && tar -xf ollama.tgz
+    echo "[SVLR setup] Ollama installed to $ROOT_DIR/vendor/ollama"
+    export PATH="$ROOT_DIR/vendor/bin:$PATH" 
+    ollama pull qwen3-vl:8b
+    ollama pull qwen3.5:4b
 fi
 
 cat <<EOF

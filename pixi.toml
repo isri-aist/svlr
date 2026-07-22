@@ -5,8 +5,14 @@ name = "svlr_alec"
 platforms = [{ platform = "linux-64", cuda = "12" }]
 version = "0.1.0"
 
+[activation.env]
+PATH = "$PIXI_PROJECT_ROOT/vendor/bin:$PIXI_PROJECT_ROOT/vendor/lib/ollama:$PATH"
+PYTHONPATH = "$PIXI_PROJECT_ROOT/third_party/Grounded-SAM-2"
+
 [tasks]
-setup = "bash scripts/setup_svlr.sh"
+setup = {depends-on = ["setup-svlr", "setup-rmbench"]}
+setup-svlr = "bash scripts/setup_svlr.sh"
+setup-rmbench = "cd benchmark/RMBENCH && pixi run -e svlr setup"
 
 [dependencies]
 python = ">=3.10,<3.13"
@@ -21,7 +27,7 @@ langchain-huggingface = "*"
 numpy = "*"
 scipy = "*"
 sentence-transformers = "*"
-transformers = "*"
+transformers = ">=4.44,<5"
 bitsandbytes = "*"
 accelerate = "*"
 torchvision = "*"
@@ -43,11 +49,15 @@ pydantic = "*"
 pyyaml = "*"
 huggingface_hub = "*"
 pytest = "*"
-ollama = ">=0.30.4,<0.31"
 
-# [pypi-options]
-# no-build-isolation = ["groundingdino"]
+[pypi-options]
+no-build-isolation = ["groundingdino"]
 
-# [pypi-dependencies]
-# sam-2 = { path = "third_party/Grounded-SAM-2", editable = true }
-# groundingdino = { path = "third_party/Grounded-SAM-2/grounding_dino", editable = true }
+[pypi-dependencies]
+sam-2 = { path = "third_party/Grounded-SAM-2", editable = true }
+groundingdino = { path = "third_party/Grounded-SAM-2/grounding_dino", editable = true }
+supervision = ">=0.29.1, <0.30"
+addict = ">=2.4.0, <3"
+yapf = ">=0.43.0, <0.44"
+timm = "*"
+pycocotools = ">=2.0.11, <3"
