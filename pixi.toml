@@ -14,6 +14,9 @@ setup = {depends-on = ["setup-svlr", "setup-rmbench"]}
 setup-svlr = "bash scripts/setup_svlr.sh"
 setup-rmbench = "cd benchmark/RMBENCH && pixi run -e svlr setup"
 
+run-svlr = "bash run_svlr_latest.sh"
+run-rmbench = "cd benchmark/RMBENCH && pixi run -e svlr bash run_rmbench.sh"
+
 [dependencies]
 python = ">=3.10,<3.13"
 cuda-toolkit = "12.*"
