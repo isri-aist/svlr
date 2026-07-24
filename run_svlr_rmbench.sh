@@ -11,8 +11,8 @@ export SVLR_DISABLE_EDGETAM_TRACKING="${SVLR_DISABLE_EDGETAM_TRACKING:-1}"
 # RMBench can provide a cleaner RGB render for VLM than the default RGB-D path;
 # keep Grounded-SAM-2 on that same image unless explicitly disabled.
 export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
-GSAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$HOME/Documents/Grounded-SAM-2}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+GSAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$SCRIPT_DIR/third_party/Grounded-SAM-2}"
 REGION_PROMPT="${SVLR_CANDIDATE_REFINEMENT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_region_prompt.txt}"
 CONTEXT_PROMPT="${SVLR_CANDIDATE_CONTEXT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_context_prompt.txt}"
 AUDIT_PROMPT="${SVLR_CANDIDATE_AUDIT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_audit_prompt.txt}"
@@ -48,9 +48,9 @@ python -u main.py \
   --port "$ROBOT_PORT" \
   --gradio-port "$GRADIO_PORT" \
   --llm_provider Ollama \
-  --llm_name qwen3.5:9b \
+  --llm_name qwen3.5:27b \
   --vlm_provider Ollama \
-  --vlm_name qwen3-vl:8b \
+  --vlm_name qwen3.5:27b \
   --vlm_object_preset rmbench \
   --disable-startup-init-pose \
   --segmentation-backend "${SVLR_SEGMENTATION_BACKEND:-grounded_sam2}" \
