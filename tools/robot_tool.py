@@ -148,6 +148,61 @@ class RobotCamera:
 
         return candidates
 
+    @staticmethod
+    def _top_surface_center(
+        points,
+        band_ratio: float = 0.15,
+        min_band_m: float = 0.005,
+        min_points: int = 12,
+    ):
+        """Locate an object's top surface and its perspective-free XY center.
+
+        A mask always contains the visible side wall next to the top face, and
+        that wall is projected away from the principal point: an object on the
+        right of the image leans left, an object on the left leans right.  Any
+        average over the whole mask therefore drifts toward the camera-facing
+        side by up to half the object width.  The top of the object does not
+        suffer from that skew, so the lateral action point is taken there.
+
+        The band is measured from the same robust height percentiles already
+        used to report the object height.  Inside the band the center is the
+        midpoint of the XY extent rather than the median: the extent still
+        spans the whole footprint when part of the band is side wall, while a
+        median would again be pulled toward the visible wall.
+
+        Returns ``None`` for objects too small or too poorly observed to give a
+        trustworthy correction, in which case callers keep their previous
+        estimate.
+        """
+        if points is None:
+            return None
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        if pts.shape[0] < min_points:
+            return None
+
+        z_low, z_high = np.nanpercentile(pts[:, 2], [5.0, 99.0])
+        if not (np.isfinite(z_low) and np.isfinite(z_high)):
+            return None
+        band = max(band_ratio * float(z_high - z_low), float(min_band_m))
+        top = pts[pts[:, 2] >= float(z_high) - band]
+        if top.shape[0] < min_points:
+            return None
+
+        low_xy = np.nanpercentile(top[:, :2], 5.0, axis=0)
+        high_xy = np.nanpercentile(top[:, :2], 95.0, axis=0)
+        center_xy = (low_xy + high_xy) * 0.5
+        if not np.isfinite(center_xy).all():
+            return None
+
+        mask_center_xy = np.nanmedian(pts[:, :2], axis=0)
+        return {
+            "center_world_xy_m": [float(center_xy[0]), float(center_xy[1])],
+            "top_surface_z_m": float(np.nanmedian(top[:, 2])),
+            "band_m": float(band),
+            "point_count": int(top.shape[0]),
+            "correction_m": float(np.linalg.norm(center_xy - mask_center_xy)),
+        }
+
     def sim_world_robot_stats(
         self,
         pixel_pose,
@@ -194,6 +249,9 @@ class RobotCamera:
                 "z_visible_q99_m": float(z_q99),
                 "z_visible_extent_m": float(max(0.0, z_q99 - z_q01)),
             }
+            top_surface = self._top_surface_center(pts)
+            if top_surface is not None:
+                stats["top_surface"] = top_surface
             # Use planar shape asymmetry only to move the grasp point away from a
             # broad cap and toward the object's narrow section.
             if pts.shape[0] >= 30:
@@ -290,9 +348,17 @@ class RobotCamera:
         if world.ndim != 3 or world.shape[-1] != 3:
             return None
 
-        for _source, raw_points in self._world_xyz_candidates(
+        candidates = self._world_xyz_candidates(
             world, pixel_pose, mask=mask, bbox=bbox
-        ):
+        )
+        # Only the segmentation mask is guaranteed to cover the object and
+        # nothing else, so the perspective correction is derived from it and
+        # applied to whichever region ends up providing the depth.
+        top_surface = self._top_surface_center(
+            self._valid_world_points(dict(candidates).get("mask"))
+        )
+
+        for _source, raw_points in candidates:
             pts = self._valid_world_points(raw_points)
             if pts is None:
                 continue
@@ -300,6 +366,8 @@ class RobotCamera:
             xyz = np.nanmedian(pts, axis=0).astype(float)
             if not np.isfinite(xyz).all():
                 continue
+            if top_surface is not None:
+                xyz[:2] = top_surface["center_world_xy_m"]
             robot_init_pose = self.robot_info["init_pose"]["pos_end_effector"]
             return [float(xyz[0]), float(xyz[1]), float(xyz[2]), *robot_init_pose[3:]]
 
