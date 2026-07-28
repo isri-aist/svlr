@@ -8,6 +8,7 @@ import os
 from src.grasp_affordance import (
     GripperGeometry,
     analyze_grasp_affordance_mask,
+    horizontal_surface_mask,
 )
 
 
@@ -254,8 +255,27 @@ class RobotCamera:
                 stats["top_surface"] = top_surface
             # Use planar shape asymmetry only to move the grasp point away from a
             # broad cap and toward the object's narrow section.
-            if pts.shape[0] >= 30:
-                xy = pts[:, :2].astype(np.float64)
+            #
+            # Measure that shape on near-horizontal surfaces only.  A mask also
+            # contains the object's camera-facing walls, which collapse onto the
+            # silhouette edges in world XY and make even a cube look elongated,
+            # so the walls alone can fire this heuristic and push the grasp point
+            # off the object.  A genuinely elongated object keeps its shape here
+            # because its top surface is elongated too.
+            shape_points = pts
+            shape_source = source
+            if source == "mask" and mask_bool is not None:
+                horizontal = horizontal_surface_mask(mask_bool, world)
+                if horizontal is not None and np.any(horizontal):
+                    horizontal_points = self._valid_world_points(world[horizontal])
+                    if (
+                        horizontal_points is not None
+                        and horizontal_points.shape[0] >= 30
+                    ):
+                        shape_points = horizontal_points
+                        shape_source = "mask_horizontal_surfaces"
+            if shape_points.shape[0] >= 30:
+                xy = shape_points[:, :2].astype(np.float64)
                 center_xy = np.nanmedian(xy, axis=0)
                 centered = xy - center_xy
                 covariance = np.cov(centered, rowvar=False)
@@ -283,6 +303,12 @@ class RobotCamera:
                         low_width, high_width = high_width, low_width
                     anisotropy = major_value / max(minor_value, 1e-9)
                     end_ratio = high_width / max(low_width, 1e-6)
+                    stats["planar_shape"] = {
+                        "source": shape_source,
+                        "point_count": int(shape_points.shape[0]),
+                        "anisotropy": float(anisotropy),
+                        "end_width_ratio": float(end_ratio),
+                    }
                     if anisotropy >= 1.15 and end_ratio >= 1.15:
                         # A center-of-mask grasp can land on the broad cap of a
                         # strongly asymmetric object. Use the middle of its
@@ -291,7 +317,7 @@ class RobotCamera:
                         if anisotropy >= 1.30 and end_ratio >= 1.50:
                             p05, p30 = np.nanpercentile(projection, [5, 30])
                             narrow_indices = (projection >= p05) & (projection <= p30)
-                            narrow_points = pts[narrow_indices]
+                            narrow_points = shape_points[narrow_indices]
                             if narrow_points.shape[0] >= 10:
                                 grasp_xy = np.nanmedian(narrow_points[:, :2], axis=0)
                                 grasp_z = float(

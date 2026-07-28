@@ -68,17 +68,28 @@ def _robust_extent(points_xy: np.ndarray, axes: np.ndarray) -> np.ndarray:
     return high - low
 
 
-def horizontal_surface_components(
-    object_mask: np.ndarray, world_xyz: np.ndarray
-) -> list[np.ndarray]:
-    """Return connected surfaces whose normals are near world vertical."""
+def horizontal_surface_mask(
+    object_mask: np.ndarray,
+    world_xyz: np.ndarray,
+    max_tilt_deg: float = 25.0,
+) -> np.ndarray | None:
+    """Return the masked pixels whose surface normal is near world vertical.
+
+    Perspective always adds an object's camera-facing vertical faces to its
+    mask, and those faces carry no usable planar information: in world XY they
+    collapse onto the silhouette edge.  Selecting near-horizontal surfaces is
+    therefore the way to tell an observed top face from a wall.
+
+    Returns ``None`` when the inputs are not aligned or carry too few valid
+    points for normals to mean anything.
+    """
     world = np.asarray(world_xyz, dtype=np.float64)
     mask = np.asarray(object_mask, dtype=bool)
     if world.ndim != 3 or world.shape[-1] != 3 or mask.shape != world.shape[:2]:
-        return []
+        return None
     valid = mask & np.isfinite(world).all(axis=2)
     if np.count_nonzero(valid) < 32:
-        return []
+        return None
 
     interior = cv.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     dx = np.zeros_like(world, dtype=np.float64)
@@ -90,7 +101,18 @@ def horizontal_surface_components(
     alignment = np.zeros_like(norm)
     good = norm > np.finfo(np.float64).eps
     alignment[good] = np.abs(normals[:, :, 2][good]) / norm[good]
-    horizontal = interior & (alignment >= math.cos(math.radians(25.0)))
+    return interior & (alignment >= math.cos(math.radians(max_tilt_deg)))
+
+
+def horizontal_surface_components(
+    object_mask: np.ndarray, world_xyz: np.ndarray
+) -> list[np.ndarray]:
+    """Return connected surfaces whose normals are near world vertical."""
+    horizontal = horizontal_surface_mask(object_mask, world_xyz)
+    if horizontal is None:
+        return []
+    world = np.asarray(world_xyz, dtype=np.float64)
+    valid = np.asarray(object_mask, dtype=bool) & np.isfinite(world).all(axis=2)
 
     count, labels, stats, _ = cv.connectedComponentsWithStats(
         horizontal.astype(np.uint8), 8
