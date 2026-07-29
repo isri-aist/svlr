@@ -189,22 +189,16 @@ class PANDAActions(RobotActions):
                 "entity": button_entity,
                 "tracking": False,
             },
-            {
-                "function": "open_gripper",
-                "params": [],
-                "entity": button_entity,
-                "tracking": False,
-            },
-            {
-                "function": "go_init",
-                "params": [],
-                "entity": button_entity,
-                "tracking": False,
-            },
         ]
 
     def pick_and_place(self, pick_entity: Entity, place_entity: Entity):
         return [
+            {
+                "function": "open_gripper",
+                "params": [],
+                "entity": pick_entity,
+                "tracking": False,
+            },
             {
                 "function": "go_high",
                 "params": [pick_entity],

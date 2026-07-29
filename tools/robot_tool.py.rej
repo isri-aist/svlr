@@ -1,0 +1,44 @@
+diff a/tools/robot_tool.py b/tools/robot_tool.py	(rejected hunks)
+@@ -10,6 +10,42 @@ from src.grasp_affordance import (
+     analyze_grasp_affordance_mask,
+ )
+ 
++import numpy as np
++from scipy.spatial.transform import Rotation
++
++
++def _pose_to_matrix(pose: list) -> np.ndarray:
++    """
++    Convertit une pose [x, y, z, qx, qy, qz, qw]
++    en matrice homogène 4x4.
++
++    La pose doit représenter :
++        frame_parent -> frame_enfant
++
++    Par exemple :
++        panda_link0 -> panda_hand_tcp
++    """
++    if len(pose) < 7:
++        raise ValueError(
++            f"Une pose de 7 valeurs est attendue, reçu : {pose}"
++        )
++
++    translation = np.asarray(pose[:3], dtype=float)
++    quaternion = np.asarray(pose[3:7], dtype=float)
++
++    quaternion_norm = np.linalg.norm(quaternion)
++
++    if quaternion_norm < 1e-8:
++        raise ValueError("Quaternion nul ou invalide")
++
++    quaternion = quaternion / quaternion_norm
++
++    transform = np.eye(4, dtype=float)
++    transform[:3, :3] = Rotation.from_quat(quaternion).as_matrix()
++    transform[:3, 3] = translation
++
++    return transform
++
+ 
+ class RobotCamera:
+     def __init__(self, args: argparse.Namespace, node=None):

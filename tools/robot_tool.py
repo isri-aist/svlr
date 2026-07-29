@@ -11,6 +11,42 @@ from src.grasp_affordance import (
     horizontal_surface_mask,
 )
 
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+
+def _pose_to_matrix(pose: list) -> np.ndarray:
+    """
+    Convertit une pose [x, y, z, qx, qy, qz, qw]
+    en matrice homogène 4x4.
+
+    La pose doit représenter :
+        frame_parent -> frame_enfant
+
+    Par exemple :
+        panda_link0 -> panda_hand_tcp
+    """
+    if len(pose) < 7:
+        raise ValueError(
+            f"Une pose de 7 valeurs est attendue, reçu : {pose}"
+        )
+
+    translation = np.asarray(pose[:3], dtype=float)
+    quaternion = np.asarray(pose[3:7], dtype=float)
+
+    quaternion_norm = np.linalg.norm(quaternion)
+
+    if quaternion_norm < 1e-8:
+        raise ValueError("Quaternion nul ou invalide")
+
+    quaternion = quaternion / quaternion_norm
+
+    transform = np.eye(4, dtype=float)
+    transform[:3, :3] = Rotation.from_quat(quaternion).as_matrix()
+    transform[:3, 3] = translation
+
+    return transform
+
 
 class RobotCamera:
     def __init__(self, args: argparse.Namespace, node=None):
@@ -511,44 +547,109 @@ class RobotCamera:
         depth = self._projection_depth(projection_depth_m)
         return np.array([0.0, 0.0, depth], dtype=float)
 
+
+
     def camera_to_robot(self, camera_pose: list) -> list:
-        robot_init_pose = self.robot_info["init_pose"]["pos_end_effector"]
-        robot_pose = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # [x, y, z, rx, ry, rz, rw]
+        """
+        Transforme un point 3D exprimé dans
+        camera_color_optical_frame vers panda_link0.
 
-        # Retrieve the rotation matrix from the robot info, or use identity if not provided
-        robot_rotation_matrix = np.array(
-            self.robot_info.get("rot_mat", np.eye(3))
-        )  # Default to identity if not provided
-        old_coords = np.array(
-            [camera_pose[0], camera_pose[1], camera_pose[2]]
-        )  # [X, Y, Z] in old frame
-        camera_pose = robot_rotation_matrix @ old_coords
+        camera_pose:
+            [x, y, z] en mètres dans camera_color_optical_frame.
 
-        # Convert the camera pose to robot pose
-        x_camera_pose = camera_pose[0]
-        x_robot_last_pose = self.robot_last_pose[0]
-        robot_pose[0] = (
-            x_camera_pose + x_robot_last_pose + self.robot_info["eye_to_hand"]["dx"]
-        )  # x
+        self.robot_last_pose:
+            [x, y, z, qx, qy, qz, qw]
+            pose courante de panda_hand_tcp dans panda_link0.
 
-        y_camera_pose = camera_pose[1]
-        y_robot_last_pose = self.robot_last_pose[1]
-        robot_pose[1] = (
-            -y_camera_pose + y_robot_last_pose + self.robot_info["eye_to_hand"]["dy"]
-        )  # y
-        # Keep the same SVLR robot-frame Z convention for both
-        # calibration.yaml and runtime camera intrinsics.
-        robot_pose[2] = (
-            -float(camera_pose[2])
-            + float(self.robot_last_pose[2])
-            + float(self.robot_info["eye_to_hand"].get("dz", 0.0))
+        Retour:
+            [x, y, z, qx, qy, qz, qw]
+            cible dans panda_link0.
+        """
+        if len(camera_pose) < 3:
+            raise ValueError(
+                f"camera_pose doit contenir au moins [x, y, z], reçu : {camera_pose}"
+            )
+
+        if len(self.robot_last_pose) < 7:
+            raise ValueError(
+                "robot_last_pose doit contenir "
+                "[x, y, z, qx, qy, qz, qw]"
+            )
+
+        calibration = self.robot_info["eye_in_hand"]
+
+        # ---------------------------------------------------------
+        # 1. Point détecté dans camera_color_optical_frame
+        # ---------------------------------------------------------
+        point_camera = np.array(
+            [
+                float(camera_pose[0]),
+                float(camera_pose[1]),
+                float(camera_pose[2]),
+                1.0,
+            ],
+            dtype=float,
         )
 
-        # For the moment we fix the Z manually (no depth with camera), so we keep the same Z
-        # robot_pose[2] = camera_pose[2] + self.robot_info["eye_to_hand"]["dz"]  # z
+        # ---------------------------------------------------------
+        # 2. Transform panda_hand_tcp -> camera_color_optical_frame
+        #
+        # T_tcp_camera transforme un point caméra vers le TCP :
+        #
+        # p_tcp = T_tcp_camera @ p_camera
+        # ---------------------------------------------------------
+        translation = calibration["translation"]
+        rotation = calibration["rotation"]
 
-        # Copy the orientation from the robot initial pose
-        robot_pose[3:] = robot_init_pose[3:]
+        tcp_camera_pose = [
+            float(translation["x"]),
+            float(translation["y"]),
+            float(translation["z"]),
+            float(rotation["x"]),
+            float(rotation["y"]),
+            float(rotation["z"]),
+            float(rotation["w"]),
+        ]
+
+        T_tcp_camera = _pose_to_matrix(tcp_camera_pose)
+
+        # ---------------------------------------------------------
+        # 3. Transform panda_link0 -> panda_hand_tcp
+        #
+        # Il doit s'agir de la pose réelle actuelle du TCP.
+        # ---------------------------------------------------------
+        T_base_tcp = _pose_to_matrix(self.robot_last_pose)
+
+        # ---------------------------------------------------------
+        # 4. Chaîne complète :
+        #
+        # p_base = T_base_tcp @ T_tcp_camera @ p_camera
+        # ---------------------------------------------------------
+        point_robot = T_base_tcp @ T_tcp_camera @ point_camera
+
+        robot_init_pose = self.robot_info["init_pose"]["pos_end_effector"]
+
+        # Créer directement 7 éléments, pas 6.
+        robot_pose = [0.0] * 7
+
+        robot_pose[0] = float(point_robot[0])
+        robot_pose[1] = float(point_robot[1])
+        robot_pose[2] = float(point_robot[2])
+
+        offset = calibration["offset"]
+
+        robot_pose[0] += offset["x"]
+        robot_pose[1] += offset["y"]
+        robot_pose[2] += offset["z"]
+
+
+        # Orientation fixe du gripper comme dans ton ancienne fonction.
+        robot_pose[3:7] = [
+            float(robot_init_pose[3]),
+            float(robot_init_pose[4]),
+            float(robot_init_pose[5]),
+            float(robot_init_pose[6]),
+        ]
 
         return robot_pose
 

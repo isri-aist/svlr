@@ -2,7 +2,7 @@
   "robot_name": "PANDA",
   "description": "Franka Panda robot configuration",
   "init_pose": {
-    "pos_end_effector": [0.50, 0.0, 0.4, 1.0, 0.0, 0.0, 0.0],
+    "pos_end_effector": [0.35, 0.0, 0.58, 1.0, 0.0, 0.0, 0.0],
     "gripper": 0.08
   },
 
@@ -11,15 +11,39 @@
     "close": 0.0
   },
 
-  "place_approach_height_m": 0.08,
-  "press_contact_offset_m": 0.025,
+  "place_approach_height_m": 0.01,
+  "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
 
   "eye_to_hand": {
     "dx": 0.065,
-    "dy": 0.015,
+    "dy": 0.017,
     "dz": 0.03,
     "depth": 0.3
+  },
+  "eye_in_hand": {
+    "robot_effector_frame": "panda_hand_tcp",
+    "camera_frame": "camera_color_optical_frame",
+
+    "translation": {
+      "x": 0.04920735088019965,
+      "y": -0.011566197448053206,
+      "z": -0.05068750368206129
+    },
+
+    "rotation": {
+      "x": 0.004590808618463352,
+      "y": 0.0008768246950074943,
+      "z": 0.6887033064723965,
+      "w": 0.7250282141466435
+    },
+
+    "offset": {
+      "x": 0.02,
+      "y": -0.001,
+      "z": -0.03
+
+    }
   },
 
   "rot_mat": [
