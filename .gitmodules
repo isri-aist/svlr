@@ -1,6 +1,7 @@
 [submodule "webserver/pixi_panda_ros2"]
 	path = webserver/pixi_panda_ros2
-	url = https://github.com/Alecbossard/pixi_panda_ros2.git
+	url = https://github.com/norips/pixi_panda_ros2_so100.git
+	branch = rdruon/svlr
 [submodule "third_party/Grounded-SAM-2"]
 	path = third_party/Grounded-SAM-2
 	url = https://github.com/IDEA-Research/Grounded-SAM-2.git
