@@ -28,6 +28,7 @@ class PerceptionOverlayRenderer:
         self.label_pad_x = 5
         self.label_pad_y = 3
         self.label_gap = 4
+        self.label_line_gap = 3
         self.max_label_chars = 24
 
     def render(self, original_rgb, entities) -> np.ndarray:
@@ -69,6 +70,7 @@ class PerceptionOverlayRenderer:
             x, y = self._clamp_point(x, y, blended.shape)
             cv.rectangle(blended, (x0, y0), (x1, y1), color, 2)
             cv.circle(blended, (x, y), 4, (0, 0, 255), -1)
+            self._draw_action_point(blended, entity, center=(x, y))
 
         used_label_rects = []
         for idx, entity in enumerate(entity_list):
@@ -82,7 +84,7 @@ class PerceptionOverlayRenderer:
             x0, y0 = self._clamp_point(x0, y0, blended.shape)
             x1, y1 = self._clamp_point(x1, y1, blended.shape)
             x, y = self._clamp_point(x, y, blended.shape)
-            label = self._label_text(entity, idx + 1)
+            label = self._label_lines(entity, idx + 1)
             rect = self._choose_label_rect(
                 image_shape=blended.shape,
                 label_size=self._label_size(label),
@@ -94,6 +96,80 @@ class PerceptionOverlayRenderer:
             used_label_rects.append(rect)
 
         return cv.cvtColor(blended, cv.COLOR_BGR2RGB)
+
+    def _draw_action_point(self, image_bgr, entity, center):
+        action_pixel = getattr(entity, "action_pixel_pos", None)
+        if action_pixel is None:
+            return
+        try:
+            action_x, action_y = [
+                int(round(float(value))) for value in action_pixel[:2]
+            ]
+        except (TypeError, ValueError, IndexError):
+            return
+        action_x, action_y = self._clamp_point(action_x, action_y, image_bgr.shape)
+        center_x, center_y = center
+
+        if np.hypot(action_x - center_x, action_y - center_y) >= 2.0:
+            cv.arrowedLine(
+                image_bgr,
+                (center_x, center_y),
+                (action_x, action_y),
+                (255, 255, 255),
+                1,
+                cv.LINE_AA,
+                tipLength=0.22,
+            )
+
+        metadata = getattr(entity, "debug_metadata", {}) or {}
+        is_narrow_grasp = (
+            metadata.get("action_point_source") == "asymmetric_narrow_section"
+        )
+        marker_color = (0, 255, 0)
+        marker_type = cv.MARKER_STAR if is_narrow_grasp else cv.MARKER_DIAMOND
+        cv.drawMarker(
+            image_bgr,
+            (action_x, action_y),
+            (255, 255, 255),
+            markerType=marker_type,
+            markerSize=18,
+            thickness=4,
+            line_type=cv.LINE_AA,
+        )
+        cv.drawMarker(
+            image_bgr,
+            (action_x, action_y),
+            marker_color,
+            markerType=marker_type,
+            markerSize=16,
+            thickness=2,
+            line_type=cv.LINE_AA,
+        )
+        label_origin = self._clamp_point(
+            action_x + 9,
+            action_y - 9,
+            image_bgr.shape,
+        )
+        cv.putText(
+            image_bgr,
+            "PICK TCP",
+            label_origin,
+            self.font,
+            self.font_scale,
+            (0, 0, 0),
+            3,
+            cv.LINE_AA,
+        )
+        cv.putText(
+            image_bgr,
+            "PICK TCP",
+            label_origin,
+            self.font,
+            self.font_scale,
+            marker_color,
+            1,
+            cv.LINE_AA,
+        )
 
     @staticmethod
     def _clamp_point(x: int, y: int, image_shape):
@@ -125,15 +201,54 @@ class PerceptionOverlayRenderer:
             label = f"{label} {float(score):.2f}"
         return label
 
-    def _label_size(self, label: str) -> tuple[int, int]:
-        text_w, text_h = cv.getTextSize(
-            label,
-            self.font,
-            self.font_scale,
-            self.font_thickness,
-        )[0]
+    @staticmethod
+    def _robot_position_text(entity) -> str | None:
+        position = getattr(entity, "pick_robot_frame_pos", None)
+        if position is None:
+            position = getattr(entity, "robot_frame_pos", None)
+        if position is None:
+            return None
+        try:
+            xyz = np.asarray(position, dtype=np.float64).reshape(-1)[:3]
+        except (TypeError, ValueError):
+            return None
+        if xyz.size != 3 or not np.isfinite(xyz).all():
+            return None
+        return "pick xyz [m]: " + ", ".join(f"{value:.4f}" for value in xyz)
+
+    def _label_lines(self, entity, index: int) -> list[str]:
+        lines = [self._label_text(entity, index)]
+        position_text = self._robot_position_text(entity)
+        if position_text is not None:
+            lines.append(position_text)
+        return lines
+
+    @staticmethod
+    def _coerce_label_lines(label: str | list[str]) -> list[str]:
+        if isinstance(label, str):
+            return [label]
+        return [str(line) for line in label] or [""]
+
+    def _label_size(self, label: str | list[str]) -> tuple[int, int]:
+        lines = self._coerce_label_lines(label)
+        text_sizes = [
+            cv.getTextSize(
+                line,
+                self.font,
+                self.font_scale,
+                self.font_thickness,
+            )[0]
+            for line in lines
+        ]
+        text_w = max(size[0] for size in text_sizes)
+        text_h = max(size[1] for size in text_sizes)
         width = text_w + 2 * self.label_pad_x + 5
-        height = text_h + 2 * self.label_pad_y + 3
+        height = (
+            text_h * len(lines)
+            + self.label_line_gap * (len(lines) - 1)
+            + 2 * self.label_pad_y
+            + 3
+        )
         return int(width), int(height)
 
     def _choose_label_rect(
@@ -186,7 +301,7 @@ class PerceptionOverlayRenderer:
 
         return min(candidate_rects, key=rect_penalty)
 
-    def _draw_label_box(self, image_bgr, label: str, rect, color):
+    def _draw_label_box(self, image_bgr, label: str | list[str], rect, color):
         x0, y0, x1, y1 = rect
         if x1 <= x0 or y1 <= y0:
             return
@@ -200,19 +315,26 @@ class PerceptionOverlayRenderer:
         cv.rectangle(image_bgr, (x0, y0), (x1, y1), color, 1)
         cv.rectangle(image_bgr, (x0, y0), (min(x0 + 4, x1), y1), color, -1)
 
-        text_y = y0 + self.label_pad_y + cv.getTextSize(
-            label,
-            self.font,
-            self.font_scale,
-            self.font_thickness,
-        )[0][1]
-        cv.putText(
-            image_bgr,
-            label,
-            (x0 + self.label_pad_x + 4, text_y),
-            self.font,
-            self.font_scale,
-            (255, 255, 255),
-            self.font_thickness,
-            cv.LINE_AA,
+        lines = self._coerce_label_lines(label)
+        text_height = max(
+            cv.getTextSize(
+                line,
+                self.font,
+                self.font_scale,
+                self.font_thickness,
+            )[0][1]
+            for line in lines
         )
+        text_y = y0 + self.label_pad_y + text_height
+        for line in lines:
+            cv.putText(
+                image_bgr,
+                line,
+                (x0 + self.label_pad_x + 4, text_y),
+                self.font,
+                self.font_scale,
+                (255, 255, 255),
+                self.font_thickness,
+                cv.LINE_AA,
+            )
+            text_y += text_height + self.label_line_gap

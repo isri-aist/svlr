@@ -11,9 +11,18 @@
     "close": 0.0
   },
 
-  "place_approach_height_m": 0.01,
+  "place_approach_height_m": 0.04,
   "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
+  "perspective_pick_correction": {
+    "enabled": true,
+    "centroid_shift_factor": 0.5,
+    "min_support_inlier_ratio": 0.30,
+    "max_correction_px": 80.0,
+    "corrected_depth_radius_px": 5,
+    "min_corrected_depth_samples": 9,
+    "max_corrected_depth_mad_m": 0.01
+  },
 
   "eye_to_hand": {
     "dx": 0.065,

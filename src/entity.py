@@ -34,6 +34,8 @@ class Entity:
         self._observed_attributes = dict(observed_attributes or {})
 
         self.pixel_pos = None  # (x, y) in image coordinates
+        self.action_pixel_pos = None  # final robot/world XYZ projected into the image
+        self.pick_robot_frame_pos = None  # final XYZ consumed by the pick primitive
         self.camera_frame_pos = None  # (x, y, z) in camera coordinates
         self.robot_frame_pos = None  # (x, y, z) in robot coordinates
         self.found = False  # Whether the entity has been detected by the VLM/segmentation
@@ -42,7 +44,12 @@ class Entity:
         self.robot_camera = robot_camera
         self.bbox = None  # (x_min, y_min, x_max, y_max)
         self.tracker = None
-        self.mask = None  # binary mask of the entity in the image
+        # ``mask`` is the depth-cleaned mask used for production depth and
+        # rejection. ``geometry_mask`` preserves the complete segmentation for
+        # silhouette geometry such as perspective XY correction.
+        self.mask = None
+        self.geometry_mask = None
+        self.geometry_mask_source = None
         self.distance_m = None  # robust object distance from camera in meters
         self.distance_valid = False
         self.distance_sample_count = 0
@@ -171,6 +178,12 @@ class Entity:
             self.bbox = bbox
         if mask is not None:
             self.mask = mask
+            if affordance_mask is None:
+                self.geometry_mask = mask
+                self.geometry_mask_source = "entity_mask"
+        if affordance_mask is not None:
+            self.geometry_mask = affordance_mask
+            self.geometry_mask_source = "pre_depth_cleaning"
         if distance_estimate is not None:
             self.update_distance_estimate(distance_estimate)
 
@@ -236,5 +249,9 @@ class Entity:
         self.tracked = False
         self.tracker = None
         self.mask = None
+        self.geometry_mask = None
+        self.geometry_mask_source = None
+        self.action_pixel_pos = None
+        self.pick_robot_frame_pos = None
         self.world_xyz_stats = None
         self.reset_distance_estimate()

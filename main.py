@@ -781,7 +781,7 @@ class SVLR:
                         depth_display = None
                     run_vlm_button = gr.Button("Run VLM 🔍")
                     perception_overlay_display = gr.Image(
-                        label="Last Perception Overlay (bbox / masks)",
+                        label="Last Perception Overlay (bbox / masks / PICK TCP)",
                         interactive=False,
                     )
                     perception_debug_display = gr.JSON(
@@ -1443,8 +1443,13 @@ def parser_args():
     )
     parser.add_argument(
         "--enable-depth-mask-validation",
-        action="store_true",
-        help="Clean and validate candidate masks with aligned depth before assignment.",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Clean and validate candidate masks with aligned depth before "
+            "assignment. Use --no-enable-depth-mask-validation to preserve "
+            "the complete SAM2 masks for the full-object experiment."
+        ),
     )
     parser.add_argument(
         "--depth-mask-min-valid-ratio",

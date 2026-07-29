@@ -22,7 +22,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.grasp_affordance import horizontal_surface_components, horizontal_surface_mask
-from tests.synthetic_scene import SCENES, render
+from tests.synthetic_scene import SCENES, project_to_pixel, render
 from tools.robot_tool import RobotCamera
 
 
@@ -111,6 +111,63 @@ def test_pose_falls_back_without_a_usable_mask():
     assert observation.camera.pixel_to_sim_world_robot_pose(
         observation.pixel, mask=tiny
     ) == pytest.approx(baseline)
+
+
+@pytest.mark.parametrize("name", list(SCENES))
+def test_final_action_position_projects_back_into_the_image(name):
+    """The Gradio action marker must agree with the example figure projection."""
+    observation = observe(SCENES[name])
+    grasp = observation.stats.get("asymmetric_grasp_point_m")
+    position = np.asarray(
+        grasp if grasp is not None else observation.pose[:3],
+        dtype=np.float64,
+    )
+    if grasp is None:
+        position[2] = observation.stats["top_surface"]["top_surface_z_m"]
+
+    projected = observation.camera.world_to_image_pixel(
+        position,
+        mask=observation.mask,
+    )
+    expected = project_to_pixel(position)
+    error_px = np.linalg.norm(np.asarray(projected) - np.asarray(expected))
+
+    assert error_px < 3.0, f"{name}: projected marker is off by {error_px:.2f}px"
+
+
+def test_panda_robot_target_projects_back_through_eye_in_hand_calibration():
+    """PANDA overlays invert the same transform used to build the robot target."""
+    camera = object.__new__(RobotCamera)
+    camera.args = SimpleNamespace(
+        camera_world_xyz_image_m=None,
+        camera_intrinsics=SimpleNamespace(
+            fx=610.0,
+            fy=608.0,
+            ppx=320.0,
+            ppy=240.0,
+        ),
+    )
+    camera.robot_info = {
+        "init_pose": {
+            "pos_end_effector": [0.35, 0.0, 0.58, 1.0, 0.0, 0.0, 0.0]
+        },
+        "eye_in_hand": {
+            "translation": {"x": 0.049, "y": -0.012, "z": -0.051},
+            "rotation": {"x": 0.005, "y": 0.001, "z": 0.689, "w": 0.725},
+            "offset": {"x": 0.020, "y": -0.001, "z": -0.030},
+        },
+    }
+    camera.robot_last_pose = camera.robot_info["init_pose"]["pos_end_effector"]
+
+    expected_pixel = [371.0, 215.0]
+    camera_position = camera._runtime_intrinsics_point(
+        expected_pixel,
+        projection_depth_m=0.31,
+    )
+    robot_position = camera.camera_to_robot(camera_position)
+    projected = camera.world_to_image_pixel(robot_position)
+
+    assert projected == pytest.approx(expected_pixel, abs=1e-6)
 
 
 @pytest.mark.parametrize("name", SYMMETRIC)

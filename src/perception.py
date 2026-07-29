@@ -53,6 +53,7 @@ from src.perception_optional.depth_scene import (
     SceneGraphBuilder,
     SceneGraphConfig,
 )
+from src.perspective_pick import PerspectivePickConfig, PerspectivePickCorrector
 from src.vlm import COLORABLE_ALLOWED_LABELS, VLM
 from tools.robot_tool import RobotCamera
 
@@ -193,6 +194,16 @@ class Perception:
         self.environment_description_list = []
         self.mask_opacity = 0.28
         self.distance_estimator = ObjectDistanceEstimator()
+        perspective_config = {}
+        if self.robot_camera is not None:
+            robot_info = getattr(self.robot_camera, "robot_info", {}) or {}
+            perspective_config = robot_info.get(
+                "perspective_pick_correction",
+                {},
+            )
+        self.perspective_pick_corrector = PerspectivePickCorrector(
+            PerspectivePickConfig.from_mapping(perspective_config)
+        )
         self.reference_parser = VisualReferenceParser(self.vlm_candidate_objects)
         self.assigner = CandidateAssigner()
         self.overlay_renderer = PerceptionOverlayRenderer(self.mask_opacity)
@@ -569,6 +580,8 @@ class Perception:
         if not self.enable_edgetam_tracking:
             self.depth_image_m = depth_image_m
             self.update_object_distances(depth_image_m)
+            # Masks are unchanged in this path, so keep the correction computed
+            # at perception time instead of refitting a plane on every video frame.
             self._update_scene_graph()
             rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
             self.build_frame_with_masks_and_centers(rgb)
@@ -634,6 +647,7 @@ class Perception:
             self.local_frame_idx[entity.name] += 1
 
         self.update_object_distances(depth_image_m)
+        self._apply_perspective_pick_correction()
         self._update_scene_graph()
         self.build_frame_with_masks_and_centers(original_frame)
         self._refresh_debug_records()
@@ -825,11 +839,312 @@ class Perception:
     def _update_scene_graph(self):
         self.scene_graph_builder.update_entities(self.environment_description_list)
 
+    @staticmethod
+    def _perspective_geometry_mask(entity):
+        """Return the complete silhouette reserved for perspective geometry."""
+        full_mask = getattr(entity, "geometry_mask", None)
+        return full_mask if full_mask is not None else getattr(entity, "mask", None)
+
+    def _apply_perspective_pick_correction(self):
+        """Apply the green perception-lab correction to PANDA action targets.
+
+        The complete pre-depth-cleaning mask drives silhouette geometry.
+        ``entity.mask`` remains the depth/noise gate for a local depth median
+        around the corrected pixel.
+        """
+        camera = self.robot_camera
+        corrector = self.perspective_pick_corrector
+        robot_name = str(getattr(camera, "robot_name", "")).strip().upper()
+        if (
+            camera is None
+            or robot_name != "PANDA"
+            or not corrector.config.enabled
+        ):
+            return
+
+        entities = [
+            entity
+            for entity in self.environment_description_list
+            if getattr(entity, "found", False)
+            and self._perspective_geometry_mask(entity) is not None
+            and getattr(entity, "pixel_pos", None) is not None
+        ]
+        if not entities:
+            return
+
+        intrinsics = getattr(
+            getattr(camera, "args", None),
+            "camera_intrinsics",
+            None,
+        )
+        support = corrector.fit_support_plane(
+            self.depth_image_m,
+            [
+                self._perspective_geometry_mask(entity)
+                for entity in entities
+            ],
+            intrinsics,
+        )
+
+        for entity in entities:
+            metadata = dict(getattr(entity, "debug_metadata", {}) or {})
+            geometry_mask = self._perspective_geometry_mask(entity)
+            depth_mask = getattr(entity, "mask", None)
+            depth = (
+                float(entity.distance_m)
+                if getattr(entity, "distance_valid", False)
+                and entity.distance_m is not None
+                else None
+            )
+
+            # Reconstruct the previous production target first. This is the
+            # deterministic fallback if any correction gate below fails.
+            try:
+                baseline_camera = camera.pixel_to_camera_coordinates(
+                    list(entity.pixel_pos),
+                    projection_depth_m=depth,
+                )
+                baseline_robot = camera.camera_to_robot(
+                    list(baseline_camera),
+                )
+            except (TypeError, ValueError, KeyError, np.linalg.LinAlgError):
+                baseline_camera = None
+                baseline_robot = None
+            if baseline_camera is not None and baseline_robot is not None:
+                entity.camera_frame_pos = list(
+                    np.asarray(baseline_camera, dtype=np.float64).reshape(3)
+                )
+                entity.robot_frame_pos = list(baseline_robot)
+
+            result = corrector.correct(
+                geometry_mask,
+                self.depth_image_m,
+                intrinsics,
+                support,
+            )
+            debug = result.debug_dict()
+            debug["production_pixel"] = [
+                float(entity.pixel_pos[0]),
+                float(entity.pixel_pos[1]),
+            ]
+            debug["production_depth_m"] = depth
+            debug["applied_to_robot_target"] = False
+            debug["xy_mask_source"] = str(
+                getattr(entity, "geometry_mask_source", None)
+                or (
+                    "pre_depth_cleaning"
+                    if getattr(entity, "geometry_mask", None) is not None
+                    else "entity_mask"
+                )
+            )
+            debug["xy_mask_pixels"] = int(
+                np.count_nonzero(np.asarray(geometry_mask) > 0)
+            )
+            debug["depth_mask_pixels"] = (
+                int(np.count_nonzero(np.asarray(depth_mask) > 0))
+                if depth_mask is not None
+                else None
+            )
+
+            if result.valid and result.corrected_pixel is not None:
+                local_depth = corrector.estimate_local_depth(
+                    result.corrected_pixel,
+                    self.depth_image_m,
+                    depth_mask,
+                )
+                corrected_depth = (
+                    float(local_depth.depth_m)
+                    if local_depth.valid and local_depth.depth_m is not None
+                    else depth
+                )
+                debug["corrected_local_depth"] = local_depth.debug_dict()
+                debug["projection_depth_m"] = corrected_depth
+                debug["depth_source"] = (
+                    "corrected_pixel_local_median"
+                    if local_depth.valid
+                    else "production_fallback"
+                )
+                try:
+                    corrected_camera = camera.pixel_to_camera_coordinates(
+                        list(result.corrected_pixel),
+                        projection_depth_m=corrected_depth,
+                    )
+                    corrected_robot = camera.camera_to_robot(
+                        list(corrected_camera),
+                    )
+                    corrected_camera_array = np.asarray(
+                        corrected_camera,
+                        dtype=np.float64,
+                    ).reshape(3)
+                    corrected_robot_array = np.asarray(
+                        corrected_robot,
+                        dtype=np.float64,
+                    ).reshape(-1)
+                    transform_valid = (
+                        corrected_robot_array.size >= 3
+                        and np.isfinite(corrected_camera_array).all()
+                        and np.isfinite(corrected_robot_array[:3]).all()
+                    )
+                except (
+                    TypeError,
+                    ValueError,
+                    KeyError,
+                    np.linalg.LinAlgError,
+                ):
+                    transform_valid = False
+
+                if transform_valid:
+                    entity.camera_frame_pos = corrected_camera_array.tolist()
+                    entity.robot_frame_pos = corrected_robot_array.tolist()
+                    metadata["action_point_source"] = "perspective_corrected"
+                    debug["applied_to_robot_target"] = True
+                    debug["robot_xyz"] = (
+                        corrected_robot_array[:3].astype(float).tolist()
+                    )
+                    print(
+                        "[perspective pick] "
+                        f"entity={entity.name!r} "
+                        f"production_pixel={debug['production_pixel']} "
+                        f"corrected_pixel={list(result.corrected_pixel)} "
+                        f"height_m={result.object_height_m:.4f} "
+                        f"shift_px={list(result.applied_shift_px)} "
+                        f"depth_m={corrected_depth:.4f} "
+                        f"depth_source={debug['depth_source']} "
+                        f"xy_mask={debug['xy_mask_source']} "
+                        f"xy/depth_pixels={debug['xy_mask_pixels']}/"
+                        f"{debug['depth_mask_pixels']} "
+                        f"support_inliers={result.support_inlier_ratio:.3f}"
+                    )
+                else:
+                    debug["reason"] = "camera_robot_transform_failed"
+
+            if not debug["applied_to_robot_target"]:
+                if metadata.get("action_point_source") == "perspective_corrected":
+                    metadata.pop("action_point_source", None)
+                print(
+                    "[perspective pick fallback] "
+                    f"entity={entity.name!r} reason={debug['reason']} "
+                    f"support_inliers={result.support_inlier_ratio:.3f}"
+                )
+
+            metadata["perspective_pick_correction"] = debug
+            entity.debug_metadata = metadata
+
     def build_frame_with_masks_and_centers(self, original_rgb):
+        self._update_action_point_pixels()
         self.frame_with_masks_and_centers = self.overlay_renderer.render(
             original_rgb,
             self.environment_description_list,
         )
+
+    def _action_point_for_overlay(self, entity):
+        """Return the XYZ that the active pick primitive will consume.
+
+        RMBench can replace the generic entity position with a reliable grasp
+        affordance. PANDA consumes ``robot_frame_pos`` directly. Keeping this
+        selection here aligned with the action code makes the Gradio marker a
+        representation of the actual pick target instead of merely another
+        segmentation center.
+        """
+        robot_name = str(
+            getattr(self.robot_camera, "robot_name", "")
+        ).strip().upper()
+        if robot_name == "RMBENCH":
+            stats = getattr(entity, "world_xyz_stats", {}) or {}
+            affordance = stats.get("grasp_affordance", {})
+            selected = affordance.get("selected", {})
+            if (
+                affordance.get("affordance_reliable", False)
+                and selected.get("reliable", False)
+            ):
+                try:
+                    position = np.asarray(
+                        selected["proposed_grasp_pose"]["tcp_position_world_m"],
+                        dtype=np.float64,
+                    ).reshape(3)
+                except (KeyError, TypeError, ValueError):
+                    position = None
+                if position is not None and np.isfinite(position).all():
+                    return position
+
+        try:
+            position = np.asarray(
+                entity.robot_frame_pos,
+                dtype=np.float64,
+            ).reshape(-1)[:3]
+        except (TypeError, ValueError):
+            return None
+        if position.size != 3 or not np.isfinite(position).all():
+            return None
+        position = position.copy()
+        if robot_name == "PANDA":
+            robot_info = getattr(self.robot_camera, "robot_info", {}) or {}
+            try:
+                z_min = float(robot_info.get("z_min", -0.07))
+            except (TypeError, ValueError, AttributeError):
+                z_min = -0.07
+            position[2] = max(position[2], z_min)
+        return position
+
+    def _visible_action_point_for_overlay(self, entity, pick_position):
+        """Place a lateral pick correction on a visible surface for drawing.
+
+        The returned point is only used for the 2D projection. The true command
+        remains available in ``pick_robot_frame_pos`` and in the overlay label.
+        """
+        position = np.asarray(pick_position, dtype=np.float64).reshape(3).copy()
+        robot_name = str(
+            getattr(self.robot_camera, "robot_name", "")
+        ).strip().upper()
+        if robot_name == "PANDA":
+            return position
+        metadata = getattr(entity, "debug_metadata", {}) or {}
+        if metadata.get("action_point_source") != "asymmetric_narrow_section":
+            stats = getattr(entity, "world_xyz_stats", {}) or {}
+            top_surface = stats.get("top_surface", {})
+            top_z = top_surface.get("top_surface_z_m")
+            try:
+                top_z = float(top_z)
+            except (TypeError, ValueError):
+                top_z = None
+            if top_z is not None and np.isfinite(top_z):
+                position[2] = top_z
+        return position
+
+    def _update_action_point_pixels(self):
+        camera = self.robot_camera
+        can_project = camera is not None and hasattr(camera, "world_to_image_pixel")
+        for entity in self.environment_description_list:
+            entity.action_pixel_pos = None
+            entity.pick_robot_frame_pos = None
+            if not getattr(entity, "found", False) or not can_project:
+                continue
+            position = self._action_point_for_overlay(entity)
+            if position is None:
+                continue
+            entity.pick_robot_frame_pos = position.astype(float).tolist()
+            projection_position = self._visible_action_point_for_overlay(
+                entity,
+                position,
+            )
+            projected = camera.world_to_image_pixel(
+                projection_position,
+                mask=entity.mask,
+                bbox=entity.bbox,
+            )
+            if projected is None:
+                # The generic/legacy camera path itself starts from pixel_pos,
+                # so this remains an honest fallback when inverse projection
+                # metadata is unavailable.
+                try:
+                    projected = [
+                        float(entity.pixel_pos[0]),
+                        float(entity.pixel_pos[1]),
+                    ]
+                except (TypeError, ValueError, IndexError):
+                    projected = None
+            entity.action_pixel_pos = projected
+
     def centroid_segmentation(self, map):
         return centroid_and_bbox(map)
 
@@ -1844,11 +2159,13 @@ class Perception:
         for idx, existing_entity in enumerate(self.environment_description_list):
             if existing_entity.name == entity_name:
                 self.environment_description_list[idx] = entity
+                self._apply_perspective_pick_correction()
                 self._update_scene_graph()
                 self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
                 self._refresh_debug_records()
                 return True
         self.environment_description_list.append(entity)
+        self._apply_perspective_pick_correction()
         self._update_scene_graph()
         self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
         self._refresh_debug_records()
@@ -1953,6 +2270,7 @@ class Perception:
         print(f"VLM Total Inference time = {self.last_vlm_seconds}s")
 
         self.update_object_distances(depth_image_m)
+        self._apply_perspective_pick_correction()
         self._annotate_spatial_instance_roles()
         self._annotate_visible_destination_subregions()
         self._update_scene_graph()

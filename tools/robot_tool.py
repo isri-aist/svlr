@@ -185,6 +185,138 @@ class RobotCamera:
 
         return candidates
 
+    def world_to_image_pixel(self, world_position, mask=None, bbox=None):
+        """Project a world/robot XYZ point into the aligned RGB image.
+
+        RMBench supplies a dense world-XYZ value for every rendered pixel.  Its
+        inverse is therefore the valid pixel whose world point is nearest to the
+        requested position.  Restricting the search to the entity mask avoids
+        selecting a nearby support or background surface.
+
+        PANDA supplies camera intrinsics and an eye-in-hand calibration instead.
+        In that case invert the exact transform used by ``camera_to_robot`` and
+        project the recovered camera point with the current RGB intrinsics.
+        """
+        world = self._current_world_xyz_image()
+        if world is not None:
+            world = np.asarray(world, dtype=np.float32)
+            if world.ndim != 3 or world.shape[-1] != 3:
+                return None
+
+            try:
+                target = np.asarray(world_position, dtype=np.float64).reshape(-1)[:3]
+            except (TypeError, ValueError):
+                return None
+            if target.size != 3 or not np.isfinite(target).all():
+                return None
+
+            valid = np.isfinite(world).all(axis=2)
+            mask_bool = self._mask_to_bool(mask, world.shape[:2])
+            if mask_bool is not None and np.any(valid & mask_bool):
+                valid &= mask_bool
+            elif bbox is not None:
+                try:
+                    x0, y0, x1, y1 = [int(round(float(value))) for value in bbox]
+                    h, w = world.shape[:2]
+                    x0, x1 = max(0, min(x0, w - 1)), max(0, min(x1, w))
+                    y0, y1 = max(0, min(y0, h - 1)), max(0, min(y1, h))
+                    bbox_mask = np.zeros((h, w), dtype=bool)
+                    if x1 > x0 and y1 > y0:
+                        bbox_mask[y0:y1, x0:x1] = True
+                        if np.any(valid & bbox_mask):
+                            valid &= bbox_mask
+                except (TypeError, ValueError):
+                    pass
+
+            ys, xs = np.nonzero(valid)
+            if xs.size == 0:
+                return None
+            points = world[ys, xs].astype(np.float64)
+            squared_distance = np.sum((points - target) ** 2, axis=1)
+            nearest = int(np.argmin(squared_distance))
+            return [float(xs[nearest]), float(ys[nearest])]
+
+        camera_position = self._robot_to_camera_position(world_position)
+        if camera_position is None:
+            return None
+        return self._camera_position_to_pixel(camera_position)
+
+    def _robot_to_camera_position(self, robot_position):
+        """Invert PANDA's calibrated camera-to-robot point transform."""
+        calibration = self.robot_info.get("eye_in_hand")
+        if not isinstance(calibration, dict):
+            return None
+        try:
+            target = np.asarray(robot_position, dtype=np.float64).reshape(-1)[:3]
+            if target.size != 3 or not np.isfinite(target).all():
+                return None
+
+            translation = calibration["translation"]
+            rotation = calibration["rotation"]
+            tcp_camera_pose = [
+                float(translation["x"]),
+                float(translation["y"]),
+                float(translation["z"]),
+                float(rotation["x"]),
+                float(rotation["y"]),
+                float(rotation["z"]),
+                float(rotation["w"]),
+            ]
+            base_tcp = _pose_to_matrix(self.robot_last_pose)
+            tcp_camera = _pose_to_matrix(tcp_camera_pose)
+
+            # camera_to_robot applies this configurable correction after the
+            # rigid transform, so remove it before applying the inverse.
+            offset = calibration.get("offset") or {}
+            point_base = np.array(
+                [
+                    target[0] - float(offset.get("x", 0.0)),
+                    target[1] - float(offset.get("y", 0.0)),
+                    target[2] - float(offset.get("z", 0.0)),
+                    1.0,
+                ],
+                dtype=np.float64,
+            )
+            point_camera = np.linalg.solve(base_tcp @ tcp_camera, point_base)
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            np.linalg.LinAlgError,
+        ):
+            return None
+
+        position = point_camera[:3]
+        if not np.isfinite(position).all() or position[2] <= 0.0:
+            return None
+        return position
+
+    def _camera_position_to_pixel(self, camera_position):
+        """Project an optical-frame XYZ point with the active RGB intrinsics."""
+        intrinsics = self._current_intrinsics()
+        if intrinsics is None:
+            return None
+        try:
+            fx = float(self._intrinsics_value(intrinsics, "fx"))
+            fy = float(self._intrinsics_value(intrinsics, "fy"))
+            cx = float(self._intrinsics_value(intrinsics, "ppx"))
+            cy = float(self._intrinsics_value(intrinsics, "ppy"))
+            point = np.asarray(camera_position, dtype=np.float64).reshape(3)
+        except (TypeError, ValueError):
+            return None
+        if (
+            not np.isfinite(point).all()
+            or not np.isfinite([fx, fy, cx, cy]).all()
+            or fx == 0.0
+            or fy == 0.0
+            or point[2] <= 0.0
+        ):
+            return None
+        return [
+            float(fx * point[0] / point[2] + cx),
+            float(fy * point[1] / point[2] + cy),
+        ]
+
     @staticmethod
     def _top_surface_center(
         points,
