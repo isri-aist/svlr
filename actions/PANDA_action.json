@@ -12,6 +12,7 @@
   },
 
   "place_approach_height_m": 0.04,
+  "place_release_clearance_m": 0.005,
   "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
   "perspective_pick_correction": {
@@ -48,8 +49,8 @@
     },
 
     "offset": {
-      "x": 0.02,
-      "y": -0.001,
+      "x": 0.015,
+      "y": 0.00,
       "z": -0.03
 
     }

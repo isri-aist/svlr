@@ -33,11 +33,16 @@ class ControlLoop:
         self.vlm_provider = args.vlm_provider
         self.vlm_candidate_objects = self._resolve_vlm_candidate_objects(args)
         self.vlm_candidate_guidance = self._resolve_vlm_candidate_guidance(args)
+        self.enable_vlm_known_object_context = bool(
+            getattr(args, "enable_vlm_known_object_context", False)
+        )
         if self.vlm_candidate_objects:
             print(
                 "VLM object hints enabled: "
                 f"{len(self.vlm_candidate_objects)} candidate labels"
             )
+        if self.enable_vlm_known_object_context:
+            print("VLM known-object context enabled from the second observation")
 
         self.llm_is_vlm = True if self.llm_name == self.vlm_name else False
         if self.llm_is_vlm:
@@ -66,6 +71,7 @@ class ControlLoop:
             debug_rgbd=getattr(args, "debug_rgbd_perception", False),
             vlm_candidate_objects=self.vlm_candidate_objects,
             vlm_candidate_guidance=self.vlm_candidate_guidance,
+            enable_vlm_known_object_context=self.enable_vlm_known_object_context,
             segmentation_backend=segmentation_backend,
             grounded_sam2_repo_path=getattr(args, "grounded_sam2_repo_path", None),
             grounded_sam2_sam2_checkpoint=getattr(args, "grounded_sam2_sam2_checkpoint", None),

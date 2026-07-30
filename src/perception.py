@@ -93,6 +93,7 @@ class Perception:
         debug_rgbd: bool = False,
         vlm_candidate_objects=None,
         vlm_candidate_guidance: str = "",
+        enable_vlm_known_object_context: bool = False,
         segmentation_backend: str = "auto",
         grounded_sam2_repo_path: str | None = None,
         grounded_sam2_sam2_checkpoint: str | None = None,
@@ -151,6 +152,10 @@ class Perception:
         self.vlm_provider = vlm_provider
         self.vlm_candidate_objects = list(vlm_candidate_objects or [])
         self.vlm_candidate_guidance = str(vlm_candidate_guidance or "")
+        self.enable_vlm_known_object_context = bool(
+            enable_vlm_known_object_context
+        )
+        self.vlm_known_object_names = []
         self.last_vlm_seconds = 0.0
         if vlm_provider != "Ollama":
             raise NotImplementedError(
@@ -217,6 +222,7 @@ class Perception:
                 min_clean_pixels=int(depth_mask_min_clean_pixels),
             )
         )
+
         self.scene_graph_builder = SceneGraphBuilder(
             SceneGraphConfig(
                 enabled=bool(enable_scene_graph),
@@ -297,6 +303,19 @@ class Perception:
 
         # Kept for historical logs/UI.
         self.seg_model_name = self._get_segmentation_backend().name
+
+    def _remember_vlm_object_names(self, observed_names):
+        """Accumulate first-seen VLM names for later prompt context."""
+        if not self.enable_vlm_known_object_context:
+            return
+
+        seen = set(self.vlm_known_object_names)
+        for item in observed_names or []:
+            name = str(item).strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            self.vlm_known_object_names.append(name)
 
     @staticmethod
     def _safe_labo_component(value, fallback: str) -> str:
@@ -2249,8 +2268,14 @@ class Perception:
             ollama_image,
             candidate_objects=self.vlm_candidate_objects,
             candidate_guidance=self.vlm_candidate_guidance,
+            known_object_names=(
+                self.vlm_known_object_names
+                if self.enable_vlm_known_object_context
+                else None
+            ),
         )
         entities_name_found = vlm.run_and_parse()
+        self._remember_vlm_object_names(entities_name_found)
         self._save_labo_text("initial_vlm_prompt.txt", vlm.prompt)
         self._save_labo_text("initial_vlm_raw.txt", vlm.raw_output)
         self._save_labo_text(

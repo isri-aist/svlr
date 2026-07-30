@@ -53,6 +53,7 @@ class VLM:
         image=None,
         candidate_objects: Optional[Iterable[str]] = None,
         candidate_guidance: str = "",
+        known_object_names: Optional[Iterable[str]] = None,
     ):
 
         self.name = vlm_name
@@ -61,7 +62,12 @@ class VLM:
         self.image = image
         self.candidate_objects = self._normalize_candidates(candidate_objects)
         self.candidate_guidance = str(candidate_guidance or "").strip()
-        self.prompt = self._build_prompt(self.candidate_objects, self.candidate_guidance)
+        self.known_object_names = self._normalize_candidates(known_object_names)
+        self.prompt = self._build_prompt(
+            self.candidate_objects,
+            self.candidate_guidance,
+            self.known_object_names,
+        )
         self.last_inference_seconds = 0.0
 
     @staticmethod
@@ -139,25 +145,48 @@ class VLM:
         return [item.strip() for item in raw_items if item.strip()]
 
     @staticmethod
-    def _build_prompt(candidate_objects: List[str], candidate_guidance: str = "") -> str:
+    def _build_prompt(
+        candidate_objects: List[str],
+        candidate_guidance: str = "",
+        known_object_names: Optional[Iterable[str]] = None,
+    ) -> str:
         allowed_labels = ", ".join(candidate_objects)
         allowed_line = (
             f"Allowed labels: {allowed_labels}.\n\n"
             if allowed_labels
             else ""
         )
+        known_names = VLM._normalize_candidates(known_object_names)
+        known_objects_block = ""
+        if known_names:
+            known_objects_block = (
+                "Known object names from earlier observations:\n"
+                + "\n".join(f"- {name}" for name in known_names)
+                + "\n\n"
+            )
         naming_rule = (
             "- Allowed labels only. Use '<color> cube', '<color> pad', or "
             "'<color> mat'; use a plain label only if color unknown."
             if allowed_labels
             else "- Use concise visual object names; add obvious colors when useful."
         )
+        temporal_naming_rules = ""
+        if known_names:
+            temporal_naming_rules = (
+                "- Reuse a known object name when a currently visible object is "
+                "probably the same object, including harmless material or color "
+                "wording changes.\n"
+                "- Known names are naming hints, not a list of currently visible "
+                "objects. Never output an absent, hidden, or fully occluded object.\n"
+                "- Use a new name only for a genuinely new visible object or when "
+                "no known name matches.\n"
+            )
         guidance_block = f"{candidate_guidance}\n" if candidate_guidance else ""
         return f"""Robot vision parser: list visible tabletop objects.
 
-{allowed_line}{guidance_block}Rules:
+{allowed_line}{known_objects_block}{guidance_block}Rules:
 {naming_rule}
-- One string per instance; repeat duplicates. Include supports/containers too; do not stop after small objects.
+{temporal_naming_rules}- One string per instance; repeat duplicates. Include supports/containers too; do not stop after small objects.
 - Return one JSON object with key "objects" only; its value is the list of names.
 - Example format only: {{"objects":["green pad","yellow cube","mouse"]}}.
 - Count every distinct flat support and every distinct small solid colored square or rotated diamond overlapping/resting in one; neither hides the other.
@@ -277,6 +306,7 @@ class VLM:
         self.last_inference_seconds = time.perf_counter() - start
         print(f"VLM {self.name} Inference time = {self.last_inference_seconds}s")
         print(f"VLM Candidate Objects = {self.candidate_objects}")
+        print(f"VLM Known Object Names = {self.known_object_names}")
         print(f"VLM Prompt = {self.prompt}")
         print(f"VLM Response = {output}")
         return output

@@ -16,6 +16,7 @@ class RobotActions:
         self.low_level_actions = (
             []
         )  # List of dicts with "function" (low level action name), "params" and "entity" (entities involved in the low level action)
+        self.sequence_finalized = False
 
     def execute(self, function_name: str, *params):
         """
@@ -78,6 +79,38 @@ class RobotActions:
             print(f"⚠️ Error executing '{function_name}': {e}")
             return None
 
+    def end_of_sequence_low_level_actions(self):
+        """Return robot-specific commands appended once after an LLM action batch."""
+        return []
+
+    def finalize_action_sequence(self):
+        """Append robot-specific terminal commands exactly once.
+
+        High-level primitives such as ``pick_and_place`` should only describe
+        their own motion. Robots that must return to a canonical pose between
+        perception rounds can provide that motion through
+        ``end_of_sequence_low_level_actions``.
+        """
+        if self.all_actions_finished or self.sequence_finalized:
+            return
+
+        for low_level_action in self.end_of_sequence_low_level_actions():
+            action = self.call_low_level_action(
+                low_level_action["function"],
+                *low_level_action["params"],
+            )
+            if action is None:
+                print(
+                    "⚠️ Warning: Could not append end-of-sequence action "
+                    f"'{low_level_action['function']}'."
+                )
+                continue
+            self.low_level_actions.append(low_level_action)
+            self.robot_actions.append(action)
+            self.action_step += 1
+
+        self.sequence_finalized = True
+
     def sync_action(self, entity: Entity):
         """
         Synchronizes all the low level actions with the provided entity.
@@ -121,6 +154,7 @@ class RobotActions:
         self.robot_actions = []
         self.entities_involved = []
         self.low_level_actions = []
+        self.sequence_finalized = False
 
     def add_actions(self, function_name: str, *params):
         """

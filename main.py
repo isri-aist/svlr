@@ -512,6 +512,15 @@ class SVLR:
     def _process_vlm_core(self):
         self.perception_pipeline_is_running = True
         try:
+            if (
+                not self.simulation_mode
+                and not self.robot_controller.refresh_robot_pose(timeout_sec=1.0)
+            ):
+                print(
+                    "[perception] VLM aborted because a fresh robot pose "
+                    "could not be obtained"
+                )
+                return False
             if not self._refresh_camera_frame_once():
                 return False
             depth_for_perception = self._temporal_median_depth_for_perception()
@@ -1077,6 +1086,16 @@ def parser_args():
         "--disable_vlm_object_hints",
         action="store_true",
         help="Disable all VLM object-label hints even if a preset/file/list is provided.",
+    )
+    parser.add_argument(
+        "--enable-vlm-known-object-context",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_ENABLE_VLM_KNOWN_OBJECT_CONTEXT", False),
+        help=(
+            "From the second perception observation onward, add previously "
+            "observed object names to the VLM prompt as canonical naming hints. "
+            "Known but hidden objects are not forced into the output."
+        ),
     )
 
     # Simulation

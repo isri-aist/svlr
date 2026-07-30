@@ -2,6 +2,7 @@ import copy
 from actions.call_actions import call_robot_class
 from src.entity import Entity
 from src.perception import Perception
+from src.placement_geometry import entity_height_m
 
 try:
     from sentence_transformers import SentenceTransformer, util
@@ -138,6 +139,10 @@ class ActionManager:
 
             self.robot_action_class.add_actions(executable_action["action"], *param)
 
+        # Robot-specific terminal motions belong to the complete LLM batch,
+        # not to every high-level primitive. For Panda this appends one go_init
+        # after all pick/place or press operations have been queued.
+        self.robot_action_class.finalize_action_sequence()
         self.robot_action_class.action_finished = False
 
     def _validate_executable_plan(self, action_list: list[dict]) -> list[str]:
@@ -163,6 +168,15 @@ class ActionManager:
                     errors.append(f"step {idx}: cannot pick a destination subregion")
                 if getattr(pick_entity, "name", None) == getattr(destination_entity, "name", None):
                     errors.append(f"step {idx}: cannot place an object onto itself")
+                validator = getattr(
+                    self.robot_action_class,
+                    "validate_pick_and_place",
+                    None,
+                )
+                if callable(validator):
+                    validation_error = validator(pick_entity, destination_entity)
+                    if validation_error:
+                        errors.append(f"step {idx}: {validation_error}")
             elif action_name == "pick_up":
                 if not params or params[0] is None:
                     errors.append(f"step {idx}: pick_up requires one resolved object")
@@ -843,14 +857,38 @@ class ActionManager:
             if position is None:
                 continue
 
+            symbolic_metadata = {
+                "object": base_entity.name,
+                "symbol": symbol,
+            }
+            if symbol == "initial":
+                record = self.world_memory.objects.get(base_entity.name)
+                support_z = (
+                    getattr(record, "initial_support_surface_z_m", None)
+                    if record is not None
+                    else None
+                )
+                reference_height = (
+                    getattr(record, "initial_object_height_m", None)
+                    if record is not None
+                    else None
+                )
+                if reference_height is None:
+                    reference_height = entity_height_m(base_entity)
+                if support_z is None and reference_height is not None:
+                    support_z = float(position[2]) - float(reference_height)
+                if support_z is not None:
+                    symbolic_metadata["placement_surface_z_m"] = float(support_z)
+                if reference_height is not None:
+                    symbolic_metadata["reference_object_height_m"] = float(
+                        reference_height
+                    )
+
             symbolic_entity = self._clone_entity_for_plan(
                 base_entity,
                 name_override=f"{base_entity.name} {symbol} position",
                 position_override=position,
-                symbolic_position={
-                    "object": base_entity.name,
-                    "symbol": symbol,
-                },
+                symbolic_position=symbolic_metadata,
             )
             return symbolic_entity
         return None

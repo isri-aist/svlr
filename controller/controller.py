@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import math
 from typing import TYPE_CHECKING
 import time
 
@@ -76,6 +77,40 @@ class Controller:
         self.action_size: int = 0
         self.action_counter: int = 0
         self.action_progress: str = ""
+
+    def refresh_robot_pose(self, timeout_sec: float = 1.0) -> bool:
+        """Fetch and store a fresh TCP pose before a perception observation."""
+        try:
+            pose = self.node.get_robot_pose(timeout_sec=timeout_sec)
+        except Exception as exc:
+            print(f"[perception] robot pose refresh failed: {exc}")
+            return False
+
+        if pose is None:
+            print("[perception] robot pose refresh returned no pose")
+            return False
+
+        try:
+            normalized_pose = [float(value) for value in pose]
+        except (TypeError, ValueError):
+            print(f"[perception] invalid robot pose received: {pose!r}")
+            return False
+
+        if len(normalized_pose) != 7 or not all(
+            math.isfinite(value) for value in normalized_pose
+        ):
+            print(
+                "[perception] robot pose must be seven finite values "
+                f"[x,y,z,qx,qy,qz,qw], received: {pose!r}"
+            )
+            return False
+
+        self.controller.set_robot_pose(normalized_pose)
+        print(
+            "[perception] refreshed robot pose before VLM: "
+            f"{[round(value, 5) for value in normalized_pose]}"
+        )
+        return True
 
     # ------------------------------------------------------------------
     # Main loop

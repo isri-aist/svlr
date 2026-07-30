@@ -1,6 +1,9 @@
+import math
+
+from actions.robot_actions import RobotActions
 from tools.read_json import read_robot_json
 from src.entity import Entity
-from actions.robot_actions import RobotActions
+from src.placement_geometry import entity_height_m
 
 
 class PANDAActions(RobotActions):
@@ -24,6 +27,9 @@ class PANDAActions(RobotActions):
         self.z_min = float(self.robot_info.get("z_min", -0.07))
         self.place_approach_height_m = float(
             self.robot_info.get("place_approach_height_m", 0.08)
+        )
+        self.place_release_clearance_m = float(
+            self.robot_info.get("place_release_clearance_m", 0.005)
         )
         self.press_contact_offset_m = float(
             self.robot_info.get("press_contact_offset_m", 0.025)
@@ -70,17 +76,99 @@ class PANDAActions(RobotActions):
             }
         ]
 
-    def low_level_go_place_approach(self, entity: Entity):
+    @staticmethod
+    def _entity_height_m(entity: Entity | None):
+        return entity_height_m(entity) or 0.0
+
+    @staticmethod
+    def _placement_surface_z(entity: Entity):
+        symbolic = getattr(entity, "debug_metadata", {}).get(
+            "symbolic_position",
+            {},
+        )
+        if isinstance(symbolic, dict):
+            try:
+                surface_z = float(symbolic["placement_surface_z_m"])
+            except (KeyError, TypeError, ValueError):
+                pass
+            else:
+                if math.isfinite(surface_z):
+                    return surface_z, "symbolic_support_surface"
+        return float(entity.robot_frame_pos[2]), "visible_destination_top"
+
+    def _place_target_tcp_xyz(
+        self,
+        place_entity: Entity,
+        held_entity: Entity | None = None,
+    ):
+        target_pos = [float(value) for value in place_entity.robot_frame_pos[:3]]
+        held_height = self._entity_height_m(held_entity)
+        symbolic = bool(getattr(place_entity, "is_symbolic_position", False))
+        if held_entity is not None and held_height > 0.0:
+            surface_z, _source = self._placement_surface_z(place_entity)
+            target_pos[2] = (
+                surface_z + held_height + self.place_release_clearance_m
+            )
+        return target_pos, held_height, False, symbolic
+
+    def validate_pick_and_place(
+        self,
+        pick_entity: Entity,
+        place_entity: Entity,
+    ):
+        held_height = entity_height_m(pick_entity)
+        if held_height is None:
+            return (
+                f"no reliable metric height for picked object "
+                f"'{pick_entity.name}'"
+            )
+        target_pos, _height, _enclosing, _symbolic = self._place_target_tcp_xyz(
+            place_entity,
+            held_entity=pick_entity,
+        )
+        release_z = float(target_pos[2])
+        if not math.isfinite(release_z):
+            return f"invalid place release Z for '{place_entity.name}'"
+        if release_z < self.z_min or release_z > self.z_max:
+            return (
+                f"place release Z {release_z:.4f}m for '{place_entity.name}' "
+                f"is outside Panda range [{self.z_min:.4f}, {self.z_max:.4f}]m"
+            )
+        return None
+
+    def low_level_go_place_approach(
+        self,
+        entity: Entity,
+        held_entity: Entity | None = None,
+    ):
         """Move to a configurable waypoint just above the place target.
 
         This is lower and more local than go_high(), so the held object arrives
-        above the target XY before the gripper opens. The height is measured
-        relative to the target entity Z and clamped to the Panda safe range.
+        above the final release TCP before the robot performs its last descent.
         """
-        target_pos = [float(value) for value in entity.robot_frame_pos[:3]]
+        target_pos, _height, _enclosing, _symbolic = self._place_target_tcp_xyz(
+            entity,
+            held_entity=held_entity,
+        )
         target_pos[2] = target_pos[2] + self.place_approach_height_m
         target_pos[2] = min(max(target_pos[2], self.z_min), self.z_max)
 
+        return [
+            {
+                "pos_end_effector": [*target_pos, *self.quaternion],
+            }
+        ]
+
+    def low_level_go_place_low(
+        self,
+        entity: Entity,
+        held_entity: Entity | None = None,
+    ):
+        """Move to the height-aware release TCP before opening the gripper."""
+        target_pos, _height, _enclosing, _symbolic = self._place_target_tcp_xyz(
+            entity,
+            held_entity=held_entity,
+        )
         return [
             {
                 "pos_end_effector": [*target_pos, *self.quaternion],
@@ -123,6 +211,17 @@ class PANDAActions(RobotActions):
             }
         ]
 
+    def end_of_sequence_low_level_actions(self):
+        """Return to the Panda perception pose once after the complete batch."""
+        return [
+            {
+                "function": "go_init",
+                "params": [],
+                "entity": None,
+                "tracking": False,
+            }
+        ]
+
     # ----------------------------------------------------------------------------------------
     # Low-level gripper-only actions.
     # These intentionally do not include pos_end_effector, so the robot keeps its current pose.
@@ -150,7 +249,8 @@ class PANDAActions(RobotActions):
         The LLM chooses the button entity. This method only executes a Panda
         motion primitive: move safely above the button, close the gripper, move
         to a configured contact height, press down by a small configured depth,
-        retract, reopen the gripper, and return to init pose.
+        and retract. The gripper is reopened and the robot returns to init once
+        at the end of the complete action batch.
         """
         return [
             {
@@ -192,6 +292,29 @@ class PANDAActions(RobotActions):
         ]
 
     def pick_and_place(self, pick_entity: Entity, place_entity: Entity):
+        validation_error = self.validate_pick_and_place(
+            pick_entity,
+            place_entity,
+        )
+        if validation_error:
+            print(f"[PANDA place rejected] {validation_error}")
+            return []
+
+        release_pos, held_height, _enclosing, _symbolic = (
+            self._place_target_tcp_xyz(
+                place_entity,
+                held_entity=pick_entity,
+            )
+        )
+        surface_z, surface_source = self._placement_surface_z(place_entity)
+        print(
+            "[PANDA place geometry] "
+            f"held={pick_entity.name!r} destination={place_entity.name!r} "
+            f"held_height_m={held_height:.4f} "
+            f"surface_z_m={surface_z:.4f} surface_source={surface_source} "
+            f"clearance_m={self.place_release_clearance_m:.4f} "
+            f"release_z_m={release_pos[2]:.4f}"
+        )
         return [
             {
                 "function": "open_gripper",
@@ -243,7 +366,13 @@ class PANDAActions(RobotActions):
             },
             {
                 "function": "go_place_approach",
-                "params": [place_entity],
+                "params": [place_entity, pick_entity],
+                "entity": place_entity,
+                "tracking": False,
+            },
+            {
+                "function": "go_place_low",
+                "params": [place_entity, pick_entity],
                 "entity": place_entity,
                 "tracking": False,
             },
@@ -254,14 +383,14 @@ class PANDAActions(RobotActions):
                 "tracking": False,
             },
             {
-                "function": "go_high",
-                "params": [place_entity],
+                "function": "go_place_approach",
+                "params": [place_entity, pick_entity],
                 "entity": place_entity,
                 "tracking": False,
             },
             {
-                "function": "go_init",
-                "params": [],
+                "function": "go_high",
+                "params": [place_entity],
                 "entity": place_entity,
                 "tracking": False,
             },

@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
+from src.placement_geometry import entity_height_m
+
 
 Position = List[float]
 
@@ -19,6 +21,8 @@ class ObjectMemory:
     name: str
     visible: bool = False
     initial_position_robot: Optional[Position] = None
+    initial_object_height_m: Optional[float] = None
+    initial_support_surface_z_m: Optional[float] = None
     previous_position_robot: Optional[Position] = None
     current_position_robot: Optional[Position] = None
     final_position_robot: Optional[Position] = None
@@ -83,6 +87,12 @@ class WorldMemory:
 
             if record.initial_position_robot is None:
                 record.initial_position_robot = position.copy()
+                initial_height = entity_height_m(entity)
+                if initial_height is not None:
+                    record.initial_object_height_m = initial_height
+                    record.initial_support_surface_z_m = (
+                        float(position[2]) - initial_height
+                    )
             record.current_position_robot = position.copy()
 
             # If the object is observed by the camera, the last known final pose
