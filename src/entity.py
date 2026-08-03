@@ -1,3 +1,4 @@
+import math
 import re
 
 from tools.robot_tool import RobotCamera
@@ -65,6 +66,14 @@ class Entity:
         self.debug_metadata = {}
         self.world_xyz_stats = None
         self.scene_relations = []
+        # Private planar-pose metadata. It is populated only when mask/3D
+        # geometry produced a reliable estimate and is never exposed to the LLM.
+        self.orientation_yaw_rad = None
+        self.orientation_period_rad = None
+        self.orientation_confidence = None
+        self.orientation_source = None
+        self.target_orientation_yaw_rad = None
+        self.orientation_manipulation_relevant = False
 
     @property
     def observed_attributes(self) -> dict[str, ObservedAttributeValue]:
@@ -165,6 +174,14 @@ class Entity:
         self.distance_raw_median_m = None
         self.distance_mask_pixel_count = 0
 
+    def _clear_planar_orientation(self):
+        self.orientation_yaw_rad = None
+        self.orientation_period_rad = None
+        self.orientation_confidence = None
+        self.orientation_source = None
+        self.target_orientation_yaw_rad = None
+        self.orientation_manipulation_relevant = False
+
     def update_position(
         self,
         pixel_pos: tuple,
@@ -173,6 +190,9 @@ class Entity:
         distance_estimate=None,
         affordance_mask=None,
     ):
+        # Orientation is observation-local. A missing or rejected fresh estimate
+        # must never leave a previously valid yaw active.
+        self._clear_planar_orientation()
         self.pixel_pos = pixel_pos
         if bbox is not None:
             self.bbox = bbox
@@ -213,6 +233,29 @@ class Entity:
                         if stats is not None:
                             self.world_xyz_stats = stats
                             self.debug_metadata["world_xyz_stats"] = stats
+                            orientation = stats.get("planar_orientation", {})
+                            try:
+                                yaw_rad = float(orientation["yaw_world_rad"])
+                                period_rad = float(orientation["period_rad"])
+                                confidence = float(orientation["confidence"])
+                            except (KeyError, TypeError, ValueError):
+                                pass
+                            else:
+                                if (
+                                    math.isfinite(yaw_rad)
+                                    and math.isfinite(period_rad)
+                                    and period_rad > 0.0
+                                    and math.isfinite(confidence)
+                                    and confidence >= 0.20
+                                ):
+                                    self.orientation_yaw_rad = yaw_rad
+                                    self.orientation_period_rad = period_rad
+                                    self.orientation_confidence = confidence
+                                    self.orientation_source = str(
+                                        orientation.get(
+                                            "source", "aligned_mask_world_xyz"
+                                        )
+                                    )
                             grasp_point = stats.get("asymmetric_grasp_point_m")
                             try:
                                 grasp_point = [float(value) for value in grasp_point[:3]]
@@ -254,4 +297,5 @@ class Entity:
         self.action_pixel_pos = None
         self.pick_robot_frame_pos = None
         self.world_xyz_stats = None
+        self._clear_planar_orientation()
         self.reset_distance_estimate()

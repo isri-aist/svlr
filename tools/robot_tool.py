@@ -372,6 +372,93 @@ class RobotCamera:
             "correction_m": float(np.linalg.norm(center_xy - mask_center_xy)),
         }
 
+    def _planar_orientation_from_mask(self, world, mask, *, source):
+        """Estimate a reliable world-frame yaw from one aligned object mask.
+
+        Symmetric elongated shapes expose an axial orientation modulo pi;
+        asymmetric footprints expose a directed orientation modulo 2*pi.
+        Ambiguous silhouettes fail open.
+        """
+        mask_bool = self._mask_to_bool(mask, world.shape[:2])
+        if mask_bool is None or not np.any(mask_bool):
+            return None
+
+        horizontal = horizontal_surface_mask(mask_bool, world)
+        if horizontal is None or not np.any(horizontal):
+            return None
+        shape_points = self._valid_world_points(world[horizontal])
+        if shape_points is None or shape_points.shape[0] < 30:
+            return None
+        shape_source = f"{source}_horizontal_surfaces"
+
+        try:
+            xy = shape_points[:, :2].astype(np.float64)
+            center_xy = np.nanmedian(xy, axis=0)
+            centered = xy - center_xy
+            covariance = np.cov(centered, rowvar=False)
+            eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+            order = np.argsort(eigenvalues)
+            minor_value = float(eigenvalues[order[0]])
+            major_value = float(eigenvalues[order[-1]])
+            major_axis = eigenvectors[:, order[-1]].astype(np.float64)
+            minor_axis = np.array([-major_axis[1], major_axis[0]])
+            projection = centered @ major_axis
+            transverse = centered @ minor_axis
+            low = transverse[projection <= np.nanpercentile(projection, 25)]
+            high = transverse[projection >= np.nanpercentile(projection, 75)]
+            if low.size == 0 or high.size == 0:
+                return None
+            low_width = float(np.nanpercentile(low, 90) - np.nanpercentile(low, 10))
+            high_width = float(np.nanpercentile(high, 90) - np.nanpercentile(high, 10))
+            if low_width > high_width:
+                major_axis = -major_axis
+                low_width, high_width = high_width, low_width
+
+            anisotropy = major_value / max(minor_value, 1e-9)
+            end_ratio = high_width / max(low_width, 1e-6)
+            if (
+                not np.isfinite(major_axis).all()
+                or not np.isfinite(anisotropy)
+                or not np.isfinite(end_ratio)
+                or anisotropy < 1.15
+            ):
+                return None
+
+            directional = bool(end_ratio >= 1.15)
+            if not directional and (
+                major_axis[0] < 0.0
+                or (abs(float(major_axis[0])) <= 1e-12 and major_axis[1] < 0.0)
+            ):
+                major_axis = -major_axis
+
+            anisotropy_confidence = float(
+                np.clip((anisotropy - 1.0) / anisotropy, 0.0, 1.0)
+            )
+            direction_confidence = float(
+                np.clip((end_ratio - 1.0) / end_ratio, 0.0, 1.0)
+            )
+            confidence = (
+                0.5 * anisotropy_confidence + 0.5 * direction_confidence
+                if directional
+                else anisotropy_confidence
+            )
+            if confidence < 0.20:
+                return None
+
+            return {
+                "source": shape_source,
+                "yaw_world_rad": float(np.arctan2(major_axis[1], major_axis[0])),
+                "axis_world_xy": major_axis.astype(float).tolist(),
+                "period_rad": float(2.0 * np.pi if directional else np.pi),
+                "directional": directional,
+                "confidence": confidence,
+                "point_count": int(shape_points.shape[0]),
+                "anisotropy": float(anisotropy),
+                "end_width_ratio": float(end_ratio),
+            }
+        except (TypeError, ValueError, np.linalg.LinAlgError):
+            return None
+
     def sim_world_robot_stats(
         self,
         pixel_pose,
@@ -421,6 +508,19 @@ class RobotCamera:
             top_surface = self._top_surface_center(pts)
             if top_surface is not None:
                 stats["top_surface"] = top_surface
+            if source == "mask":
+                orientation_mask = (
+                    affordance_mask if affordance_mask is not None else mask
+                )
+                orientation = self._planar_orientation_from_mask(
+                    world,
+                    orientation_mask,
+                    source=(
+                        "pre_depth_cleaning" if affordance_mask is not None else "mask"
+                    ),
+                )
+                if orientation is not None:
+                    stats["planar_orientation"] = orientation
             # Use planar shape asymmetry only to move the grasp point away from a
             # broad cap and toward the object's narrow section.
             #

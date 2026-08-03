@@ -131,6 +131,8 @@ class ActionManager:
             self.robot_action_class.reset_actions()
             return
 
+        self._mark_orientation_relevant_pickups(action_list)
+
         for executable_action in action_list:
             if executable_action["param"] is None:
                 param = (None,)
@@ -144,6 +146,38 @@ class ActionManager:
         # after all pick/place or press operations have been queued.
         self.robot_action_class.finalize_action_sequence()
         self.robot_action_class.action_finished = False
+
+    def _mark_orientation_relevant_pickups(self, action_list: list[dict]):
+        """Mark only objects whose batch contains a reliable oriented target."""
+        relevant_names = set()
+        for executable_action in action_list:
+            if executable_action.get("action") != "pick_and_place":
+                continue
+            params = executable_action.get("param") or []
+            if len(params) < 2:
+                continue
+            picked, destination = params[:2]
+            source_period = self._yaw_period_from_entity(picked)
+            target_period = self._yaw_period_from_entity(destination)
+            if (
+                self._yaw_from_entity(picked) is not None
+                and self._target_yaw_from_entity(destination) is not None
+                and source_period is not None
+                and target_period is not None
+                and np.isclose(source_period, target_period, atol=1e-6)
+            ):
+                name = getattr(picked, "name", None)
+                if name:
+                    relevant_names.add(name)
+
+        if not relevant_names:
+            return
+        for executable_action in action_list:
+            if executable_action.get("action") != "pick_and_place":
+                continue
+            params = executable_action.get("param") or []
+            if params and getattr(params[0], "name", None) in relevant_names:
+                params[0].orientation_manipulation_relevant = True
 
     def _validate_executable_plan(self, action_list: list[dict]) -> list[str]:
         errors = []
@@ -258,6 +292,15 @@ class ActionManager:
                         "destination": destination_object.name,
                         "object_position_before_pick": self._position_from_entity(picked_object),
                         "destination_position": self._position_from_entity(destination_object),
+                        "object_yaw_before_pick": self._yaw_from_entity(picked_object),
+                        "destination_yaw": self._planned_destination_yaw(
+                            picked_object,
+                            destination_object,
+                        ),
+                        "yaw_period_rad": self._planned_destination_yaw_period(
+                            picked_object,
+                            destination_object,
+                        ),
                     }
                 )
         elif action_name == "press" and parameters and len(parameters) >= 1:
@@ -291,6 +334,9 @@ class ActionManager:
                     destination_name=pending_update["destination"],
                     object_position_before_pick=pending_update.get("object_position_before_pick"),
                     destination_position=pending_update.get("destination_position"),
+                    object_yaw_before_pick=pending_update.get("object_yaw_before_pick"),
+                    destination_yaw=pending_update.get("destination_yaw"),
+                    yaw_period_rad=pending_update.get("yaw_period_rad"),
                 )
             elif pending_update["action"] == "press":
                 self.world_memory.apply_successful_press(pending_update["target"])
@@ -323,6 +369,96 @@ class ActionManager:
         except (TypeError, ValueError):
             return None
 
+    @staticmethod
+    def _yaw_from_entity(entity: Entity | None):
+        if entity is None:
+            return None
+        try:
+            yaw_rad = float(getattr(entity, "orientation_yaw_rad", None))
+        except (TypeError, ValueError):
+            return None
+        return yaw_rad if math.isfinite(yaw_rad) else None
+
+    @staticmethod
+    def _target_yaw_from_entity(entity: Entity | None):
+        if entity is None:
+            return None
+        try:
+            yaw_rad = float(getattr(entity, "target_orientation_yaw_rad", None))
+        except (TypeError, ValueError):
+            return None
+        return yaw_rad if math.isfinite(yaw_rad) else None
+
+    @staticmethod
+    def _yaw_period_from_entity(entity: Entity | None):
+        if entity is None:
+            return None
+        try:
+            period_rad = float(getattr(entity, "orientation_period_rad", None))
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(period_rad) or period_rad <= 0.0:
+            return None
+        return period_rad
+
+    def _planned_destination_yaw(
+        self,
+        pick_entity: Entity | None,
+        destination_entity: Entity | None,
+    ):
+        source_yaw = self._yaw_from_entity(pick_entity)
+        target_yaw = self._target_yaw_from_entity(destination_entity)
+        source_period = self._yaw_period_from_entity(pick_entity)
+        target_period = self._yaw_period_from_entity(destination_entity)
+        if target_yaw is None:
+            return source_yaw
+        if (
+            source_period is None
+            or target_period is None
+            or not np.isclose(source_period, target_period, atol=1e-6)
+        ):
+            return source_yaw
+        return target_yaw
+
+    def _planned_destination_yaw_period(
+        self,
+        pick_entity: Entity | None,
+        destination_entity: Entity | None,
+    ):
+        source_period = self._yaw_period_from_entity(pick_entity)
+        target_period = self._yaw_period_from_entity(destination_entity)
+        if self._target_yaw_from_entity(destination_entity) is None:
+            return source_period
+        if (
+            source_period is not None
+            and target_period is not None
+            and np.isclose(source_period, target_period, atol=1e-6)
+        ):
+            return target_period
+        return source_period
+
+    def _planned_yaw_delta(
+        self,
+        pick_entity: Entity | None,
+        destination_entity: Entity | None,
+    ) -> float:
+        source_yaw = self._yaw_from_entity(pick_entity)
+        target_yaw = self._target_yaw_from_entity(destination_entity)
+        source_period = self._yaw_period_from_entity(pick_entity)
+        target_period = self._yaw_period_from_entity(destination_entity)
+        if (
+            source_yaw is None
+            or target_yaw is None
+            or source_period is None
+            or target_period is None
+            or not np.isclose(source_period, target_period, atol=1e-6)
+        ):
+            return 0.0
+        return float(
+            (target_yaw - source_yaw + 0.5 * source_period) % source_period
+            - 0.5 * source_period
+        )
+
     def _clone_entity_for_plan(
         self,
         entity: Entity,
@@ -330,6 +466,7 @@ class ActionManager:
         name_override: str | None = None,
         position_override=None,
         symbolic_position: dict | None = None,
+        yaw_delta_rad: float = 0.0,
     ) -> Entity:
         clone = Entity(
             name_override or entity.name,
@@ -372,6 +509,8 @@ class ActionManager:
             getattr(entity, "world_xyz_stats", {}) or {}
         )
         clone.scene_relations = list(getattr(entity, "scene_relations", []) or [])
+        clone.orientation_yaw_rad = self._yaw_from_entity(entity)
+        clone.orientation_period_rad = self._yaw_period_from_entity(entity)
         source_position = self._position_from_entity(entity)
         target_position = self._position_from_entity(clone)
         if source_position is not None and target_position is not None:
@@ -391,6 +530,18 @@ class ActionManager:
                     clone.debug_metadata["transient_held_geometry"] = (
                         self._translate_planned_geometry(transient, delta)
                     )
+        if abs(float(yaw_delta_rad)) > 1e-12:
+            for key in (
+                "grasp_affordance",
+                "asymmetric_grasp_point_m",
+                "planar_orientation",
+                "planar_shape",
+            ):
+                clone.world_xyz_stats.pop(key, None)
+            clone.debug_metadata["world_xyz_stats"] = copy.deepcopy(
+                clone.world_xyz_stats
+            )
+            clone.debug_metadata.pop("transient_held_geometry", None)
         if symbolic_position is not None:
             clone.debug_metadata["symbolic_position"] = dict(symbolic_position)
             clone.is_symbolic_position = True
@@ -526,6 +677,7 @@ class ActionManager:
         self,
         pick_entity: Entity,
         destination_entity: Entity,
+        yaw_delta_rad: float = 0.0,
     ):
         destination_pos = self._position_from_entity(destination_entity)
         if destination_pos is None:
@@ -542,7 +694,14 @@ class ActionManager:
         center_fn = getattr(self.robot_action_class, "_planned_object_center_xyz", None)
         if callable(center_fn):
             try:
-                center = center_fn(destination_entity, held_entity=pick_entity)
+                if abs(float(yaw_delta_rad)) > 1e-12:
+                    center = center_fn(
+                        destination_entity,
+                        held_entity=pick_entity,
+                        yaw_delta_rad=yaw_delta_rad,
+                    )
+                else:
+                    center = center_fn(destination_entity, held_entity=pick_entity)
                 return [float(value) for value in center[:3]]
             except (TypeError, ValueError, IndexError):
                 pass
@@ -550,9 +709,11 @@ class ActionManager:
         target_fn = getattr(self.robot_action_class, "_place_target_tcp_xyz", None)
         if callable(target_fn):
             try:
+                target_kwargs = {"held_entity": pick_entity}
+                if abs(float(yaw_delta_rad)) > 1e-12:
+                    target_kwargs["yaw_delta_rad"] = yaw_delta_rad
                 target_pos, _height, _enclosing, _symbolic = target_fn(
-                    destination_entity,
-                    held_entity=pick_entity,
+                    destination_entity, **target_kwargs
                 )
                 return [float(value) for value in target_pos[:3]]
             except (TypeError, ValueError, IndexError):
@@ -585,13 +746,27 @@ class ActionManager:
         if getattr(pick_entity, "name", None) not in planning_entities:
             return
 
+        yaw_delta_rad = self._planned_yaw_delta(
+            pick_entity,
+            destination_entity,
+        )
         planned_pos = self._planned_destination_position(
             pick_entity,
             destination_entity,
+            yaw_delta_rad=yaw_delta_rad,
         )
         updated = self._clone_entity_for_plan(
             pick_entity,
             position_override=planned_pos,
+            yaw_delta_rad=yaw_delta_rad,
+        )
+        updated.orientation_yaw_rad = self._planned_destination_yaw(
+            pick_entity,
+            destination_entity,
+        )
+        updated.orientation_period_rad = self._planned_destination_yaw_period(
+            pick_entity,
+            destination_entity,
         )
         updated.scene_relations = [
             {
@@ -890,6 +1065,21 @@ class ActionManager:
                 position_override=position,
                 symbolic_position=symbolic_metadata,
             )
+            symbolic_entity.orientation_yaw_rad = self._yaw_for_symbol(
+                base_entity,
+                symbol,
+            )
+            symbolic_entity.orientation_period_rad = self._yaw_period_for_symbol(
+                base_entity,
+                symbol,
+            )
+            if (
+                symbolic_entity.orientation_yaw_rad is not None
+                and symbolic_entity.orientation_period_rad is not None
+            ):
+                symbolic_entity.target_orientation_yaw_rad = (
+                    symbolic_entity.orientation_yaw_rad
+                )
             return symbolic_entity
         return None
 
@@ -1230,6 +1420,52 @@ class ActionManager:
             "previous": record.previous_position_robot,
             "final": record.final_position_robot,
         }.get(symbol)
+
+    def _yaw_for_symbol(self, entity: Entity, symbol: str):
+        record = self.world_memory.objects.get(getattr(entity, "name", ""))
+        if symbol == "current":
+            value = (
+                record.current_yaw_robot_rad
+                if record is not None
+                else self._yaw_from_entity(entity)
+            )
+        elif record is None:
+            return None
+        else:
+            value = {
+                "initial": record.initial_yaw_robot_rad,
+                "previous": record.previous_yaw_robot_rad,
+                "final": record.final_yaw_robot_rad,
+            }.get(symbol)
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    def _yaw_period_for_symbol(self, entity: Entity, symbol: str):
+        record = self.world_memory.objects.get(getattr(entity, "name", ""))
+        if symbol == "current":
+            value = (
+                record.current_yaw_period_rad
+                if record is not None
+                else self._yaw_period_from_entity(entity)
+            )
+        elif record is None:
+            return None
+        else:
+            value = {
+                "initial": record.initial_yaw_period_rad,
+                "previous": record.previous_yaw_period_rad,
+                "final": record.final_yaw_period_rad,
+            }.get(symbol)
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value) or value <= 0.0:
+            return None
+        return value
 
     def most_similar(self, target: str, compare_list: list, embedded_compare_list=None):
         if not compare_list:

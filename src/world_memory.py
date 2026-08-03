@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
@@ -21,11 +22,19 @@ class ObjectMemory:
     name: str
     visible: bool = False
     initial_position_robot: Optional[Position] = None
+    initial_yaw_robot_rad: Optional[float] = None
+    initial_yaw_period_rad: Optional[float] = None
     initial_object_height_m: Optional[float] = None
     initial_support_surface_z_m: Optional[float] = None
     previous_position_robot: Optional[Position] = None
+    previous_yaw_robot_rad: Optional[float] = None
+    previous_yaw_period_rad: Optional[float] = None
     current_position_robot: Optional[Position] = None
+    current_yaw_robot_rad: Optional[float] = None
+    current_yaw_period_rad: Optional[float] = None
     final_position_robot: Optional[Position] = None
+    final_yaw_robot_rad: Optional[float] = None
+    final_yaw_period_rad: Optional[float] = None
     relations: List[Dict[str, str]] = field(default_factory=list)
 
 
@@ -85,8 +94,17 @@ class WorldMemory:
             if position is None:
                 continue
 
+            yaw_rad = self._yaw_from_entity(entity)
+            yaw_period_rad = self._yaw_period_from_entity(entity)
+
             if record.initial_position_robot is None:
                 record.initial_position_robot = position.copy()
+                # Freeze pose components from the same first observation. Never
+                # backfill an absent initial yaw after the object may have moved.
+                record.initial_yaw_robot_rad = yaw_rad
+                record.initial_yaw_period_rad = (
+                    yaw_period_rad if yaw_rad is not None else None
+                )
                 initial_height = entity_height_m(entity)
                 if initial_height is not None:
                     record.initial_object_height_m = initial_height
@@ -94,10 +112,18 @@ class WorldMemory:
                         float(position[2]) - initial_height
                     )
             record.current_position_robot = position.copy()
+            record.current_yaw_robot_rad = yaw_rad
+            record.current_yaw_period_rad = (
+                yaw_period_rad if yaw_rad is not None else None
+            )
 
             # If the object is observed by the camera, the last known final pose
             # is also camera-confirmed again.
             record.final_position_robot = position.copy()
+            record.final_yaw_robot_rad = yaw_rad
+            record.final_yaw_period_rad = (
+                yaw_period_rad if yaw_rad is not None else None
+            )
 
         for name, record in self.objects.items():
             if name not in visible_names:
@@ -113,6 +139,9 @@ class WorldMemory:
         destination_name: str,
         object_position_before_pick: Optional[Position] = None,
         destination_position: Optional[Position] = None,
+        object_yaw_before_pick: Optional[float] = None,
+        destination_yaw: Optional[float] = None,
+        yaw_period_rad: Optional[float] = None,
     ):
         """Record a completed pick_and_place.
 
@@ -127,11 +156,29 @@ class WorldMemory:
         previous_position = object_position_before_pick or object_record.current_position_robot
         if previous_position is not None:
             object_record.previous_position_robot = list(previous_position)
+        previous_yaw = (
+            object_yaw_before_pick
+            if object_yaw_before_pick is not None
+            else object_record.current_yaw_robot_rad
+        )
+        if previous_yaw is not None and math.isfinite(float(previous_yaw)):
+            object_record.previous_yaw_robot_rad = float(previous_yaw)
+            object_record.previous_yaw_period_rad = object_record.current_yaw_period_rad
 
         if destination_position is not None:
             estimated_position = list(destination_position)
             object_record.current_position_robot = estimated_position.copy()
             object_record.final_position_robot = estimated_position.copy()
+        if destination_yaw is not None and math.isfinite(float(destination_yaw)):
+            object_record.current_yaw_robot_rad = float(destination_yaw)
+            object_record.final_yaw_robot_rad = float(destination_yaw)
+        if (
+            yaw_period_rad is not None
+            and math.isfinite(float(yaw_period_rad))
+            and float(yaw_period_rad) > 0.0
+        ):
+            object_record.current_yaw_period_rad = float(yaw_period_rad)
+            object_record.final_yaw_period_rad = float(yaw_period_rad)
 
         object_record.visible = True
 
@@ -336,3 +383,21 @@ class WorldMemory:
             return [float(value) for value in list(position)[:3]]
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _yaw_from_entity(entity: object) -> Optional[float]:
+        try:
+            yaw_rad = float(getattr(entity, "orientation_yaw_rad", None))
+        except (TypeError, ValueError):
+            return None
+        return yaw_rad if math.isfinite(yaw_rad) else None
+
+    @staticmethod
+    def _yaw_period_from_entity(entity: object) -> Optional[float]:
+        try:
+            period_rad = float(getattr(entity, "orientation_period_rad", None))
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(period_rad) or period_rad <= 0.0:
+            return None
+        return period_rad
