@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+export SVLR_INSTANCE_ID="observe_and_pickup"
+export SVLR_ROBOT_PORT="65505"
+export SVLR_GRADIO_PORT="7865"
+export SVLR_RUNTIME_DIR="${SVLR_RUNTIME_DIR:-/tmp/svlr-rmbench/observe_and_pickup/svlr}"
+export SVLR_GROUNDED_SAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-/home/jrluser/Documents/Grounded-SAM-2}"
+export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
+export SVLR_DEBUG_BBOX="${SVLR_DEBUG_BBOX:-1}"
+
+cd "$SCRIPT_DIR"
+mkdir -p "$SVLR_RUNTIME_DIR"
+bash "$SCRIPT_DIR/run_svlr_rmbench.sh" \
+  "$@" \
+  --no-llm-thinking \
+  --no-enable-candidate-vlm-refinement \
+  2>&1 | tee "$SVLR_RUNTIME_DIR/svlr.log"
