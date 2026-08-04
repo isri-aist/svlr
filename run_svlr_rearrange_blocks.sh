@@ -8,7 +8,7 @@ export SVLR_INSTANCE_ID="rearrange_blocks"
 export SVLR_ROBOT_PORT="65502"
 export SVLR_GRADIO_PORT="7862"
 export SVLR_RUNTIME_DIR="${SVLR_RUNTIME_DIR:-/tmp/svlr-rmbench/rearrange_blocks/svlr}"
-export SVLR_GROUNDED_SAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-/home/jrluser/Documents/Grounded-SAM-2}"
+export SVLR_GROUNDED_SAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$SCRIPT_DIR/third_party/Grounded-SAM-2}"
 export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
 export SVLR_DEBUG_BBOX="${SVLR_DEBUG_BBOX:-1}"
 

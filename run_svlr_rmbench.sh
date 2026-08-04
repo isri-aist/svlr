@@ -13,6 +13,13 @@ export SVLR_DISABLE_EDGETAM_TRACKING="${SVLR_DISABLE_EDGETAM_TRACKING:-1}"
 export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 GSAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$SCRIPT_DIR/third_party/Grounded-SAM-2}"
+# Checkpoint paths below are derived from $GSAM2_REPO; keep it absolute so the
+# backend never re-joins a relative path onto the repo root (doubled paths).
+case "$GSAM2_REPO" in
+  /*) ;;
+  *) GSAM2_REPO="$(cd -- "$GSAM2_REPO" 2>/dev/null && pwd)" || GSAM2_REPO="$SCRIPT_DIR/$SVLR_GROUNDED_SAM2_REPO" ;;
+esac
+export SVLR_GROUNDED_SAM2_REPO="$GSAM2_REPO"
 REGION_PROMPT="${SVLR_CANDIDATE_REFINEMENT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_region_prompt.txt}"
 CONTEXT_PROMPT="${SVLR_CANDIDATE_CONTEXT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_context_prompt.txt}"
 AUDIT_PROMPT="${SVLR_CANDIDATE_AUDIT_PROMPT_FILE:-$SCRIPT_DIR/config/rmbench_candidate_audit_prompt.txt}"

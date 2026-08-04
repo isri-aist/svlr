@@ -8,7 +8,7 @@ export SVLR_INSTANCE_ID="battery_try"
 export SVLR_ROBOT_PORT="65507"
 export SVLR_GRADIO_PORT="7867"
 export SVLR_RUNTIME_DIR="${SVLR_RUNTIME_DIR:-/tmp/svlr-rmbench/battery_try/svlr}"
-export SVLR_GROUNDED_SAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-/home/jrluser/Documents/Grounded-SAM-2}"
+export SVLR_GROUNDED_SAM2_REPO="${SVLR_GROUNDED_SAM2_REPO:-$SCRIPT_DIR/third_party/Grounded-SAM-2}"
 export SVLR_SEGMENTATION_USE_VLM_IMAGE="${SVLR_SEGMENTATION_USE_VLM_IMAGE:-1}"
 export SVLR_DEBUG_BBOX="${SVLR_DEBUG_BBOX:-1}"
 
