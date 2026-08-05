@@ -36,7 +36,7 @@ if [[ ! "$TASK_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-SVLR_LAUNCHER="$SCRIPT_DIR/scripts/rmbench/run_svlr_${TASK_NAME}.sh"
+SVLR_LAUNCHER="$SCRIPT_DIR/run_svlr_${TASK_NAME}.sh"
 
 if [[ ! -f "$SVLR_LAUNCHER" ]]; then
   echo "No SVLR launcher found for task '$TASK_NAME'." >&2

@@ -57,6 +57,7 @@ class SVLR:
         self.simulation_mode = False
         self.ros_controller_mode = False
         self.web_controller_mode = False
+        self._simulation_depth_probe = None
 
         if self.args.simulation:
             self.simulation_mode = True
@@ -74,10 +75,16 @@ class SVLR:
             return
 
         self.node = None
+        repo_root = os.path.dirname(os.path.abspath(__file__))
         simulation_image_path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
+            repo_root,
             "pictures",
             self.args.simulation_image_file,
+        )
+        simulation_depth_path = (
+            os.path.join(repo_root, "pictures", self.args.simulation_depth_file)
+            if self.args.simulation_depth_file
+            else ""
         )
 
         if self.simulation_mode:
@@ -92,6 +99,11 @@ class SVLR:
                 use_depth_camera=self.args.use_depth_camera,
                 realsense_serial=self.args.realsense_serial,
                 simulation_image_path=simulation_image_path,
+                simulation_depth_path=simulation_depth_path,
+                simulation_intrinsics=_parse_simulation_intrinsics(
+                    self.args.simulation_intrinsics
+                ),
+                calibration_path=os.path.join(repo_root, "calibration.yaml"),
             )
         elif self.ros_controller_mode:
             from controller.ros_controller import RosRobotController
@@ -682,11 +694,28 @@ class SVLR:
         setattr(self.args, "camera_world_xyz_image_m", self.camera_world_xyz_image_m)
         setattr(self.args, "camera_control_metadata", self.camera_control_metadata)
 
+    def _simulation_depth_available(self):
+        """True when the replayed simulation frame carries a usable depth map.
+
+        Probed once against the real source so a depth file that was rejected
+        (missing, or shaped differently from the RGB) does not add an empty
+        panel. The static source caches its images, so this costs one decode.
+        """
+        if not self.simulation_mode or self.args.use_camera_in_simulation:
+            return False
+        if self._simulation_depth_probe is None:
+            camera_frame = self.camera_controller.get_last_frame(timeout_sec=0.1)
+            self._simulation_depth_probe = bool(
+                camera_frame is not None and camera_frame.depth_image_m is not None
+            )
+        return self._simulation_depth_probe
+
     def _show_depth_camera(self):
         return bool(
             self.args.use_depth_camera
             or self.args.remote_rgbd_server
             or (self.web_controller_mode and not self.args.use_camera_without_ros)
+            or self._simulation_depth_available()
         )
 
     def generate_rgb_frames(self):
@@ -929,6 +958,25 @@ class SVLR:
                     print(f"Gradio shutdown warning: {exc}")
 
 
+def _parse_simulation_intrinsics(value: str):
+    """Parse 'fx,fy,ppx,ppy' into a SimpleIntrinsics, or None when unset."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    from controller.camera import SimpleIntrinsics
+
+    try:
+        fx, fy, ppx, ppy = [float(part) for part in text.split(",")]
+    except ValueError:
+        print(
+            f"Ignoring --simulation_intrinsics {value!r}: expected 'fx,fy,ppx,ppy'"
+        )
+        return None
+    # Width/height are filled in by the frame source from the loaded image.
+    return SimpleIntrinsics(width=0, height=0, fx=fx, fy=fy, ppx=ppx, ppy=ppy)
+
+
 def _env_flag(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)
     if value is None:
@@ -1122,8 +1170,27 @@ def parser_args():
     parser.add_argument(
         "--simulation_image_file",
         type=str,
-        default="test.png",
-        help="Simulation image file",
+        default="test_rgb.png",
+        help="Simulation RGB image file, relative to pictures/",
+    )
+    parser.add_argument(
+        "--simulation_depth_file",
+        type=str,
+        default="test_depth.npy",
+        help=(
+            "Simulation depth .npy (HxW, metres or millimetres), relative to "
+            "pictures/. Must match the RGB resolution. Empty string disables "
+            "depth and falls back to the fixed eye_to_hand projection plane."
+        ),
+    )
+    parser.add_argument(
+        "--simulation_intrinsics",
+        type=str,
+        default="",
+        help=(
+            "Override simulation camera intrinsics as 'fx,fy,ppx,ppy'. "
+            "Defaults to calibration.yaml rescaled to the image resolution."
+        ),
     )
     parser.add_argument(
         "--http_server", type=str, default=None, help="Robot server address"
@@ -1275,7 +1342,8 @@ def parser_args():
         default=os.environ.get("SVLR_SEGMENTATION_BACKEND", "auto"),
         help=(
             "Segmentation backend. 'auto' uses grounded_sam2 for RMBENCH and "
-            "langsam for other robot profiles. Use langsam to force original "
+            "for --simulation, and langsam for other robot profiles. Use "
+            "langsam to force original "
             "SVLR behavior, qwen3_vl_sam2/sam3 for Qwen3-VL bbox grounding "
             "followed by SAM masks, sam3 for the optional SAM3 worker, or "
             "locateanything_sam2/sam3 for LocateAnything bbox grounding "

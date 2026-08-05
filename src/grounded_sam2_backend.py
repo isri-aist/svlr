@@ -83,11 +83,18 @@ class GroundedSAM2Backend:
         self._validate_paths()
         self._load_models()
 
-    @staticmethod
-    def _choose_repo_path(repo_path: str | None) -> str | None:
+    # Checkout bundled with this repository and installed editable by pixi
+    # (see the sam-2/groundingdino pypi-dependencies). Used when no explicit
+    # path is configured, so ``--simulation`` finds the same weights RMBench
+    # runs against without any environment setup.
+    BUNDLED_REPO_PATH = Path(__file__).resolve().parents[1] / "third_party" / "Grounded-SAM-2"
+
+    @classmethod
+    def _choose_repo_path(cls, repo_path: str | None) -> str | None:
         for value, require_exists in [
             (repo_path, False),
             (os.environ.get("SVLR_GROUNDED_SAM2_REPO"), False),
+            (cls.BUNDLED_REPO_PATH, True),
             ("~/Documents/Grounded-SAM-2", True),
         ]:
             if not value:

@@ -21,6 +21,9 @@ class SimulationController(RobotController):
         use_depth_camera=False,
         realsense_serial="",
         simulation_image_path="",
+        simulation_depth_path="",
+        simulation_intrinsics=None,
+        calibration_path="",
     ):
         self._end_action = False
         if use_camera:
@@ -32,7 +35,12 @@ class SimulationController(RobotController):
                 realsense_serial=realsense_serial,
             )
         else:
-            self.camera_source = StaticImageFrameSource(simulation_image_path)
+            self.camera_source = StaticImageFrameSource(
+                simulation_image_path,
+                depth_path=simulation_depth_path,
+                intrinsics=simulation_intrinsics,
+                calibration_path=calibration_path,
+            )
 
     # ------------------------------------------------------------------
     # Mirrored node interface

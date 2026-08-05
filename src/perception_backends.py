@@ -8,16 +8,24 @@ def _canonical_backend_name(value: str | None, default: str = "auto") -> str:
     return str(value or default).strip().lower().replace("-", "_")
 
 
-def resolve_segmentation_backend(requested_backend: str | None, robot_name: str | None = None) -> str:
+def resolve_segmentation_backend(
+    requested_backend: str | None,
+    robot_name: str | None = None,
+    simulation: bool = False,
+) -> str:
     """Resolve the user-facing backend value into the actual perception backend.
 
     ``auto`` keeps the real robot on the historical LangSAM path while making
     the RMBench bridge use the RGB -> Grounded-SAM-2 -> RGB-D/world_xyz path by
-    default.
+    default.  ``--simulation`` follows RMBench rather than the real robot: it is
+    the offline rehearsal of the same pipeline, so perception must not silently
+    differ from what the benchmark runs.
     """
     backend = _canonical_backend_name(requested_backend)
     if backend in {"auto", "default"}:
-        return "grounded_sam2" if str(robot_name or "").upper() == "RMBENCH" else "langsam"
+        if simulation or str(robot_name or "").upper() == "RMBENCH":
+            return "grounded_sam2"
+        return "langsam"
     return SegmentationBackendConfig(backend=backend).normalized_backend()
 
 

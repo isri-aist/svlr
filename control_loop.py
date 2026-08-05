@@ -59,6 +59,7 @@ class ControlLoop:
         segmentation_backend = resolve_segmentation_backend(
             requested_segmentation_backend,
             self.robot_name,
+            simulation=bool(getattr(args, "simulation", False)),
         )
         if str(requested_segmentation_backend).strip().lower().replace("-", "_") in {"auto", "default"}:
             print(f"Perception backend auto-selected: {segmentation_backend}")

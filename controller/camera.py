@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import cv2
 import numpy as np
 import requests
+import yaml
 
 try:
     import pyrealsense2 as rs
@@ -68,20 +69,153 @@ class RemoteRGBDDepthFrame:
         return value
 
 
+def intrinsics_from_calibration(width, height, calibration_path: str):
+    """Build intrinsics for a WxH image from the repository calibration.yaml.
+
+    The calibration describes the physical camera at its own resolution, so the
+    matrix is rescaled to the image actually being replayed. Returns ``None``
+    when no usable calibration exists.
+    """
+    try:
+        with open(calibration_path, "r") as handle:
+            data = yaml.safe_load(handle) or {}
+        matrix = np.array(data["camera_matrix"]["data"], dtype=float).reshape(3, 3)
+        calib_w = float(data.get("image_width") or 0.0)
+        calib_h = float(data.get("image_height") or 0.0)
+    except Exception as exc:
+        print(f"[simulation] no usable calibration.yaml ({type(exc).__name__}: {exc})")
+        return None
+
+    scale_x = float(width) / calib_w if calib_w > 0.0 else 1.0
+    scale_y = float(height) / calib_h if calib_h > 0.0 else 1.0
+    return SimpleIntrinsics(
+        width=width,
+        height=height,
+        fx=matrix[0][0] * scale_x,
+        fy=matrix[1][1] * scale_y,
+        ppx=matrix[0][2] * scale_x,
+        ppy=matrix[1][2] * scale_y,
+        coeffs=data.get("distortion_coefficients", {}).get("data"),
+    )
+
+
 class StaticImageFrameSource:
-    """Static image source used by the simulation dummy controller."""
+    """Static RGB(-D) source used by the simulation dummy controller.
 
-    def __init__(self, image_path: str):
+    A depth ``.npy`` next to the image turns simulation into a full RGB-D replay:
+    perception then measures real depth instead of projecting everything onto
+    the fixed ``eye_to_hand.depth`` plane.
+    """
+
+    def __init__(
+        self,
+        image_path: str,
+        depth_path: str = "",
+        intrinsics=None,
+        calibration_path: str = "",
+    ):
         self.image_path = image_path
+        self.depth_path = str(depth_path or "")
+        self.calibration_path = str(calibration_path or "")
         self._frame = None
+        self._depth_m = None
+        self._depth_frame = None
+        self._intrinsics = intrinsics
+        self._loaded = False
 
-    def read(self) -> CameraFrame:
-        if self._frame is None:
-            self._frame = cv2.imread(self.image_path)
+    def _load_depth(self, color_shape) -> None:
+        try:
+            depth = np.load(self.depth_path, allow_pickle=False)
+        except Exception as exc:
+            print(
+                f"[simulation] failed to read depth {self.depth_path} "
+                f"({type(exc).__name__}: {exc}); continuing without depth"
+            )
+            return
+
+        depth = np.asarray(depth)
+        if depth.ndim == 3 and depth.shape[-1] == 1:
+            depth = depth[:, :, 0]
+        if depth.ndim != 2:
+            print(
+                f"[simulation] depth must be HxW, got shape {depth.shape}; "
+                "continuing without depth"
+            )
+            return
+        if depth.shape != tuple(color_shape[:2]):
+            print(
+                f"[simulation] depth shape {depth.shape} does not match RGB "
+                f"{tuple(color_shape[:2])}; continuing without depth"
+            )
+            return
+
+        depth = depth.astype(np.float32)
+        valid = depth[np.isfinite(depth) & (depth > 0)]
+        units = "m"
+        if valid.size and float(np.median(valid)) > 10.0:
+            # Integer depth maps are stored in millimetres.
+            depth = depth * 0.001
+            units = "mm->m"
+        self._depth_m = depth
+        self._depth_frame = RemoteRGBDDepthFrame(depth)
+        valid_ratio = float(valid.size) / float(depth.size or 1)
+        print(
+            f"[simulation] depth {self.depth_path} loaded ({units}, "
+            f"{valid_ratio:.0%} valid pixels)"
+        )
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+
+        self._frame = cv2.imread(self.image_path)
         if self._frame is None:
             print(f"Failed to read simulation image: {self.image_path}")
+            return
+
+        height, width = self._frame.shape[:2]
+        print(f"[simulation] RGB {self.image_path} loaded ({width}x{height})")
+
+        if self.depth_path:
+            self._load_depth(self._frame.shape)
+
+        if self._depth_m is None:
+            # Without depth the intrinsics are unused: the legacy fixed-plane
+            # projection keeps its own calibration path.
+            return
+        if self._intrinsics is None and self.calibration_path:
+            self._intrinsics = intrinsics_from_calibration(
+                width, height, self.calibration_path
+            )
+        elif self._intrinsics is not None and not self._intrinsics.width:
+            # A CLI override carries focal lengths only; the replayed image
+            # defines the resolution.
+            self._intrinsics.width = width
+            self._intrinsics.height = height
+        if self._intrinsics is None:
+            print(
+                "[simulation] depth loaded but no intrinsics available; "
+                "pass --simulation_intrinsics fx,fy,ppx,ppy"
+            )
+            return
+        print(
+            f"[simulation] intrinsics fx={self._intrinsics.fx:.2f} "
+            f"fy={self._intrinsics.fy:.2f} ppx={self._intrinsics.ppx:.2f} "
+            f"ppy={self._intrinsics.ppy:.2f}"
+        )
+
+    def read(self) -> CameraFrame:
+        self._load()
+        if self._frame is None:
             return CameraFrame(camera_name="simulation_image")
-        return CameraFrame(color_bgr=self._frame.copy(), camera_name="simulation_image")
+        return CameraFrame(
+            color_bgr=self._frame.copy(),
+            depth_image_m=None if self._depth_m is None else self._depth_m.copy(),
+            depth_frame=self._depth_frame,
+            intrinsics=self._intrinsics,
+            camera_name="simulation_image",
+        )
 
     def close(self):
         pass
