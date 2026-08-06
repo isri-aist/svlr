@@ -87,6 +87,34 @@ class LLM:
             },
         }
 
+    @staticmethod
+    def _extract_json_array(text: str) -> str:
+        """Pull the action list out of free-form text.
+
+        Only needed when the schema grammar is off (thinking mode): the model
+        may wrap the list in prose or code fences. Prefers the first array
+        whose entries all look like actions, so stray arrays in surrounding
+        prose do not win; returns the text unchanged when nothing parses.
+        """
+        decoder = json.JSONDecoder()
+        fallback = None
+        index = text.find("[")
+        while index >= 0:
+            try:
+                value, end = decoder.raw_decode(text, index)
+            except json.JSONDecodeError:
+                index = text.find("[", index + 1)
+                continue
+            if isinstance(value, list):
+                if value and all(
+                    isinstance(item, dict) and "action" in item for item in value
+                ):
+                    return text[index:end]
+                if fallback is None:
+                    fallback = text[index:end]
+            index = text.find("[", index + 1)
+        return fallback if fallback is not None else text
+
     def set_model(self):
         if self.provider == "OpenAI":
             if self.is_chat:
@@ -169,7 +197,6 @@ class LLM:
             payload = {
                 "model": self.model_name,
                 "prompt": full_prompt,
-                "format": self._action_json_schema(),
                 # Conditional plans can require several short reasoning rounds.
                 # Keep the already-loaded LLM resident between those calls; a
                 # later VLM request may still evict it if Ollama needs the VRAM.
@@ -184,9 +211,16 @@ class LLM:
                     ),
                 },
             }
+            # Ollama applies the schema grammar from the first token, so a
+            # thinking model can never open its reasoning channel and Ollama
+            # reports an empty "response". Structured output and reasoning are
+            # mutually exclusive: constrain the output only when think=False.
+            if not self.thinking:
+                payload["format"] = self._action_json_schema()
             print(
                 "Ollama LLM request: "
-                f"think={payload['think']} format=action_array_schema "
+                f"think={payload['think']} "
+                f"format={'action_array_schema' if 'format' in payload else 'free'} "
                 f"num_ctx={payload['options']['num_ctx']} "
                 f"num_predict={payload['options']['num_predict']} "
                 f"timeout={timeout_s:.1f}s"
@@ -200,6 +234,7 @@ class LLM:
             )
             response.raise_for_status()
             output = ""
+            thinking = ""
             final_metrics = {}
             for line in response.iter_lines():
                 elapsed = time.perf_counter() - start
@@ -215,7 +250,8 @@ class LLM:
                 except json.JSONDecodeError:
                     print("Could not decode:", line)
                     continue
-                output += data.get("response", "")
+                output += data.get("response", "") or ""
+                thinking += data.get("thinking", "") or ""
                 if data.get("done"):
                     final_metrics = {
                         key: data.get(key)
@@ -231,8 +267,34 @@ class LLM:
                     }
             end = time.perf_counter()
             print(f"LLM: {self.model_name} Inference time = {end - start}s")
+            if thinking:
+                print(f"LLM Thinking ({len(thinking)} chars):\n{thinking.strip()}")
             print(f"LLM Metrics = {json.dumps(final_metrics, sort_keys=True)}")
-            return output.strip()
+
+            output = output.strip()
+            thinking = thinking.strip()
+            if final_metrics.get("done_reason") == "length":
+                # Reasoning tokens count against num_predict, so a thinking run
+                # can burn the budget before reaching the action list.
+                print(
+                    "[LLM] generation hit num_predict "
+                    f"({payload['options']['num_predict']}); "
+                    "raise SVLR_LLM_NUM_PREDICT if the action list is truncated"
+                )
+            if not output and thinking:
+                # Older Ollama builds emit the whole schema-constrained answer
+                # on the thinking channel and leave "response" empty, which
+                # would look like a silent failure.
+                print(
+                    "[LLM] empty response with thinking enabled; "
+                    "parsing the thinking channel instead"
+                )
+                output = thinking
+            if "format" not in payload:
+                # Unconstrained generation: the action list may be wrapped in
+                # prose or code fences.
+                output = self._extract_json_array(output).strip()
+            return output
         else:
             chain = self.prompt_template | self.model | StrOutputParser()
             return chain.invoke({"content": prompt})
