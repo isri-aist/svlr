@@ -704,30 +704,34 @@ class ActionManager:
         center_fn = getattr(self.robot_action_class, "_planned_object_center_xyz", None)
         if callable(center_fn):
             try:
-                if abs(float(yaw_delta_rad)) > 1e-12:
-                    center = center_fn(
-                        destination_entity,
-                        held_entity=pick_entity,
-                        yaw_delta_rad=yaw_delta_rad,
-                    )
-                else:
-                    center = center_fn(destination_entity, held_entity=pick_entity)
+                center = center_fn(
+                    destination_entity,
+                    held_entity=pick_entity,
+                    yaw_delta_rad=yaw_delta_rad,
+                )
                 return [float(value) for value in center[:3]]
-            except (TypeError, ValueError, IndexError):
-                pass
+            except (TypeError, ValueError, IndexError) as error:
+                print(
+                    "[plan geometry] _planned_object_center_xyz failed for "
+                    f"{getattr(destination_entity, 'name', None)!r}: "
+                    f"{type(error).__name__}: {error}"
+                )
 
         target_fn = getattr(self.robot_action_class, "_place_target_tcp_xyz", None)
         if callable(target_fn):
             try:
-                target_kwargs = {"held_entity": pick_entity}
-                if abs(float(yaw_delta_rad)) > 1e-12:
-                    target_kwargs["yaw_delta_rad"] = yaw_delta_rad
                 target_pos, _height, _enclosing, _symbolic = target_fn(
-                    destination_entity, **target_kwargs
+                    destination_entity,
+                    held_entity=pick_entity,
+                    yaw_delta_rad=yaw_delta_rad,
                 )
                 return [float(value) for value in target_pos[:3]]
-            except (TypeError, ValueError, IndexError):
-                pass
+            except (TypeError, ValueError, IndexError) as error:
+                print(
+                    "[plan geometry] _place_target_tcp_xyz failed for "
+                    f"{getattr(destination_entity, 'name', None)!r}: "
+                    f"{type(error).__name__}: {error}"
+                )
 
         planned_pos = list(destination_pos)
         if (

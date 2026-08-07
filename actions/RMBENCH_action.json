@@ -98,6 +98,7 @@
   "high_z_m": 0.985244835,
   "return_to_init_after_press": true,
   "return_to_init_after_pick_and_place": true,
+  "press_open_gripper_at_contact": true,
   "press_position_offset_m": [
     0.0,
     0.0,

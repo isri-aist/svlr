@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.grasp_affordance import horizontal_surface_components, horizontal_surface_mask
 from tests.synthetic_scene import SCENES, project_to_pixel, render
-from tools.robot_tool import RobotCamera
+from tools.robot_tool import RobotCamera, _command_pose_to_xyzw_pose
 
 
 def make_camera(world_xyz) -> RobotCamera:
@@ -157,7 +157,9 @@ def test_panda_robot_target_projects_back_through_eye_in_hand_calibration():
             "offset": {"x": 0.020, "y": -0.001, "z": -0.030},
         },
     }
-    camera.robot_last_pose = camera.robot_info["init_pose"]["pos_end_effector"]
+    camera.robot_last_pose = _command_pose_to_xyzw_pose(
+        camera.robot_info["init_pose"]["pos_end_effector"]
+    )
 
     expected_pixel = [371.0, 215.0]
     camera_position = camera._runtime_intrinsics_point(

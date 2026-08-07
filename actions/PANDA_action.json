@@ -2,29 +2,51 @@
   "robot_name": "PANDA",
   "description": "Franka Panda robot configuration",
   "init_pose": {
-    "pos_end_effector": [0.35, 0.0, 0.58, 1.0, 0.0, 0.0, 0.0],
+    "pos_end_effector": [
+      0.35,
+      0.0,
+      0.58,
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
     "gripper": 0.08
   },
-
   "gripper": {
     "open": 0.08,
     "close": 0.0
   },
-
   "place_approach_height_m": 0.04,
-  "place_release_clearance_m": 0.005,
+  "place_tcp_clearance_m": 0.005,
+  "affordance_place_clearance_m": 0.003,
+  "affordance_transport_clearance_m": 0.03,
   "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
-  "perspective_pick_correction": {
-    "enabled": true,
-    "centroid_shift_factor": 0.5,
-    "min_support_inlier_ratio": 0.30,
-    "max_correction_px": 80.0,
-    "corrected_depth_radius_px": 5,
-    "min_corrected_depth_samples": 9,
-    "max_corrected_depth_mad_m": 0.01
+  "high_z_m": 0.58,
+  "command_z_bounds_m": {
+    "min": -0.07,
+    "max": 0.58
   },
-
+  "depth_world_xyz": {
+    "enabled": true,
+    "min_range_m": 0.05,
+    "max_range_m": 1.5
+  },
+  "grasp_affordance_geometry": {
+    "source": "franka-panda URDF joint limits and collision finger mesh",
+    "max_opening_m": 0.08,
+    "finger_closing_thickness_m": 0.026536025150562637,
+    "finger_tangent_width_m": 0.020974271930754185,
+    "finger_length_m": 0.053717337767011486,
+    "tcp_to_fingertip_m": 0.008849034011364,
+    "tcp_to_fingertip_note": "RMBench measures 0.11224903401136399 from the SAPIEN panda_hand frame. eye_in_hand.robot_effector_frame here is panda_hand_tcp, which the Franka URDF places 0.1034 m further out, hence the difference. The field is validated as strictly positive but is not read by any computation today (see src/grasp_affordance.py); verify it against the commanded frame before relying on it."
+  },
+  "return_to_init_end_of_batch": true,
+  "open_gripper_before_pick": true,
+  "press_open_gripper_at_contact": false,
+  "validate_place_release_z": true,
+  "use_symbolic_placement_surface_z": true,
   "eye_to_hand": {
     "dx": 0.065,
     "dy": 0.017,
@@ -34,32 +56,39 @@
   "eye_in_hand": {
     "robot_effector_frame": "panda_hand_tcp",
     "camera_frame": "camera_color_optical_frame",
-
     "translation": {
       "x": 0.04920735088019965,
       "y": -0.011566197448053206,
       "z": -0.05068750368206129
     },
-
     "rotation": {
       "x": 0.004590808618463352,
       "y": 0.0008768246950074943,
       "z": 0.6887033064723965,
       "w": 0.7250282141466435
     },
-
     "offset": {
       "x": 0.015,
-      "y": 0.00,
+      "y": 0.0,
       "z": -0.03
-
     }
   },
-
   "rot_mat": [
-    [0.0, -1.0, 0.0],
-    [1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0]
+    [
+      0.0,
+      -1.0,
+      0.0
+    ],
+    [
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
   ],
   "actions": [
     {

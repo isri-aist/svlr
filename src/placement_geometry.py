@@ -24,23 +24,15 @@ def _valid_height(value) -> float | None:
 def entity_height_m(entity) -> float | None:
     """Return the best generic metric height available for an entity.
 
-    PANDA's perspective correction estimates height relative to the observed
-    support plane. RMBench exposes dense world-XYZ extents. Keeping the lookup
-    here gives the action and memory layers one category-independent interface.
+    Every robot now reports height the same way, through dense world-XYZ
+    extents: the simulation bridge sends them directly and a depth camera has
+    them reprojected. Keeping the lookup here gives the action and memory
+    layers one category-independent interface.
     """
     if entity is None:
         return None
 
     metadata = getattr(entity, "debug_metadata", {}) or {}
-    perspective = metadata.get("perspective_pick_correction", {})
-    if isinstance(perspective, dict):
-        # The height is computed and robustly filtered before the perspective
-        # shift is validated. It remains usable when only the image correction
-        # is rejected (for example because the projected shift is too large).
-        height = _valid_height(perspective.get("object_height_m"))
-        if height is not None:
-            return height
-
     stats = getattr(entity, "world_xyz_stats", None)
     if not isinstance(stats, dict):
         stats = metadata.get("world_xyz_stats", {})

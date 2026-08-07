@@ -87,6 +87,22 @@ class SVLR:
         self.web_controller_mode = False
         self._simulation_depth_probe = None
 
+        # Which lateral action-point estimator this run uses. Printed at startup
+        # because the choice is invisible in the rest of the log yet changes
+        # every action point, so an ablation log has to say which one produced
+        # it. The depth band falls back to the top band per estimate when no
+        # band is found; that fallback warns separately.
+        if getattr(self.args, "depth_histogram_action_point", False):
+            print(
+                "[action point] estimator: depth histogram "
+                "(SVLR_DEPTH_HISTOGRAM_ACTION_POINT=1)"
+            )
+        else:
+            print(
+                "[action point] estimator: top band "
+                "(SVLR_DEPTH_HISTOGRAM_ACTION_POINT=0)"
+            )
+
         if self.args.simulation:
             self.simulation_mode = True
         elif self.args.ros_publisher and self.args.ros_subscriber:
@@ -1007,6 +1023,7 @@ class SVLR:
 
         # Keep the argparse object visible to downstream code without changing
         # perception/control logic in this PR.
+        setattr(self.args, "color_image_bgr", self.camera_frame)
         setattr(self.args, "depth_image_m", self.depth_image_m)
         setattr(self.args, "depth_frame", self.depth_frame)
         setattr(self.args, "camera_intrinsics", self.camera_intrinsics)
@@ -1588,6 +1605,35 @@ def parser_args():
         type=str,
         default=os.environ.get("SVLR_PERCEPTION_OVERLAY_DEBUG_PATH", "/tmp/svlr_last_perception_overlay.png"),
         help="Where to save the latest perception overlay image for external inspection.",
+    )
+    parser.add_argument(
+        "--depth-histogram-action-point",
+        action="store_true",
+        default=os.environ.get("SVLR_DEPTH_HISTOGRAM_ACTION_POINT", "").lower()
+        in {"1", "true", "yes"},
+        help=(
+            "Take the lateral action point from the depth histogram of the mask "
+            "-- the bin nearest the depth at the detection box centre -- instead "
+            "of the top-surface centre. Measurably better on a near top-down "
+            "wrist camera; the band is perpendicular to the optical axis, so it "
+            "slides along the line of sight on an oblique view. Compare the two "
+            "on saved captures with scripts/replay_pose_capture.py --overlays."
+        ),
+    )
+    parser.add_argument(
+        "--save-pose-captures",
+        action="store_true",
+        help=(
+            "Save the RGB frame, depth frame, masks, TCP pose and intrinsics "
+            "behind every action-point estimate, for offline replay with "
+            "scripts/replay_pose_capture.py."
+        ),
+    )
+    parser.add_argument(
+        "--pose-capture-dir",
+        type=str,
+        default=os.environ.get("SVLR_POSE_CAPTURE_DIR", "/tmp/svlr_pose_captures"),
+        help="Directory for --save-pose-captures sessions.",
     )
     parser.add_argument(
         "--perception-input-debug-dir",

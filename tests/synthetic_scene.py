@@ -77,6 +77,19 @@ def render(boxes, with_table: bool = True):
     return world.astype(np.float32), hit_box
 
 
+def depth_image(world):
+    """Optical-axis distance for every rendered pixel, as a depth camera reports.
+
+    ``render`` returns world XYZ; a real RGB-D robot delivers this instead and
+    the depth-histogram estimator reads it directly, so tests that exercise that
+    path need the same frame the sensor would have produced.
+    """
+    optical_axis = camera_rotation()[:, 2]
+    return ((np.asarray(world, float) - CAMERA_POSITION) @ optical_axis).astype(
+        np.float32
+    )
+
+
 def box(center_xy, width, depth, height):
     """Box standing on the table, described by its footprint and height."""
     x, y = center_xy
