@@ -29,6 +29,10 @@ Optional environment variables:
   SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS
                                Maximum wait for one action batch (default: 300).
   SVLR_START_TIMEOUT_SECONDS   Gradio startup timeout (default: 300).
+  SVLR_LOG                     SVLR output log path
+                               (default: <runtime>/svlr.log).
+  RMBENCH_LOG                  RMBench output log path
+                               (default: <runtime>/rmbench.log).
   SVLR_RMBENCH_DRY_RUN=1       Resolve and print launchers without starting them.
 EOF
 }
@@ -111,7 +115,7 @@ if [[ ! "$EPISODE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
   echo "EPISODE_NUM must be a positive integer." >&2
   exit 2
 fi
-if [[ ! "$RMBENCH_RENDER_FREQ" =~ ^[1-9][0-9]*$ ]]; then
+if [[ ! "$RMBENCH_RENDER_FREQ" =~ ^[0-9][0-9]*$ ]]; then
   echo "RENDER_FREQ must be a positive integer." >&2
   exit 2
 fi
@@ -131,7 +135,8 @@ RMBENCH_RUNTIME_DIR="${RMBENCH_RUNTIME_DIR:-/tmp/svlr-rmbench/$TASK_NAME/rmbench
 RMBENCH_TMP_DIR="$RMBENCH_RUNTIME_DIR/tmp"
 RMBENCH_DEBUG_DIR="$RMBENCH_RUNTIME_DIR/debug_images"
 RMBENCH_EVAL_DIR="$RMBENCH_RUNTIME_DIR/eval_result"
-RMBENCH_LOG="$RMBENCH_RUNTIME_DIR/rmbench.log"
+SVLR_LOG="${SVLR_LOG:-$RMBENCH_RUNTIME_DIR/svlr.log}"
+RMBENCH_LOG="${RMBENCH_LOG:-$RMBENCH_RUNTIME_DIR/rmbench.log}"
 
 if [[ -n "${RMBENCH_PYTHON:-}" ]]; then
   if [[ ! -x "$RMBENCH_PYTHON" ]]; then
@@ -186,6 +191,8 @@ echo "[unified launcher] sim_port=$ROBOT_PORT seed=$RMBENCH_SEED episodes=$EPISO
 echo "[unified launcher] max_cycles=$SVLR_RMBENCH_MAX_CYCLES batch_timeout=${SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS}s"
 echo "[unified launcher] sim_home_controlled=$SIM_HOME_CONTROLLED"
 echo "[unified launcher] Gradio=http://127.0.0.1:$GRADIO_PORT"
+echo "[unified launcher] SVLR log=$SVLR_LOG"
+echo "[unified launcher] RMBench log=$RMBENCH_LOG"
 
 if [[ "${SVLR_RMBENCH_DRY_RUN:-0}" == "1" ]]; then
   exit 0
@@ -266,6 +273,13 @@ mkdir -p \
   "$RMBENCH_TMP_DIR" \
   "$RMBENCH_DEBUG_DIR" \
   "$RMBENCH_EVAL_DIR"
+mkdir -p \
+  "$(dirname -- "$SVLR_LOG")" \
+  "$(dirname -- "$RMBENCH_LOG")"
+
+# Start each run with fresh logs even when custom log paths are reused.
+: >"$SVLR_LOG"
+: >"$RMBENCH_LOG"
 
 start_rmbench() {
   if command -v setsid >/dev/null 2>&1; then
@@ -274,8 +288,9 @@ start_rmbench() {
       log_file="$2"
       shift 2
       cd -- "$rmbench_root"
-      "$@" 2>&1 | tee "$log_file"
-      exit "${PIPESTATUS[0]}"
+      "$@" \
+        > >(sed -u "s/^/[RMBENCH] /" | tee -a "$log_file") \
+        2> >(sed -u "s/^/[RMBENCH] /" | tee -a "$log_file" >&2)
     ' bash "$RMBENCH_ROOT" "$RMBENCH_LOG" "${RMBENCH_COMMAND[@]}" &
     RMBENCH_PID=$!
     RMBENCH_PROCESS_GROUP=true
@@ -284,18 +299,27 @@ start_rmbench() {
 
   (
     cd -- "$RMBENCH_ROOT"
-    "${RMBENCH_COMMAND[@]}" 2>&1 | tee "$RMBENCH_LOG"
-    exit "${PIPESTATUS[0]}"
+    "${RMBENCH_COMMAND[@]}" \
+      > >(sed -u "s/^/[RMBENCH] /" | tee -a "$RMBENCH_LOG") \
+      2> >(sed -u "s/^/[RMBENCH] /" | tee -a "$RMBENCH_LOG" >&2)
   ) &
   RMBENCH_PID=$!
 }
 
 if command -v setsid >/dev/null 2>&1; then
-  setsid bash "$SVLR_LAUNCHER" &
+  setsid bash -c '
+    svlr_launcher="$1"
+    log_file="$2"
+    bash "$svlr_launcher" \
+      > >(sed -u "s/^/[SVLR] /" | tee -a "$log_file") \
+      2> >(sed -u "s/^/[SVLR] /" | tee -a "$log_file" >&2)
+  ' bash "$SVLR_LAUNCHER" "$SVLR_LOG" &
   SVLR_PID=$!
   SVLR_PROCESS_GROUP=true
 else
-  bash "$SVLR_LAUNCHER" &
+  bash "$SVLR_LAUNCHER" \
+    > >(sed -u "s/^/[SVLR] /" | tee -a "$SVLR_LOG") \
+    2> >(sed -u "s/^/[SVLR] /" | tee -a "$SVLR_LOG" >&2) &
   SVLR_PID=$!
 fi
 
