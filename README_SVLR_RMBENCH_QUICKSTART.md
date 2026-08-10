@@ -21,60 +21,75 @@ The real SVLR robot profiles remain separate. RMBench-specific motion is in
 `actions/RMBENCH_actions.py`, and the launcher selects the RMBench perception
 backend through config/CLI flags.
 
+## Unified Launcher And Episode Cycles
+
+Initialize the bundled RMBench submodule, then choose the maximum number of
+closed-loop cycles for each episode:
+
+```bash
+cd ~/SVLR_yaw_default_minimal
+git submodule update --init --recursive
+SVLR_RMBENCH_MAX_CYCLES=4 \
+./run_svlr_and_rmbench.sh blocks_ranking_try
+```
+
+The launcher uses `benchmark/RMBENCH` by default. During RMBench development,
+an explicit matching checkout can be selected without changing the submodule:
+
+```bash
+RMBENCH_ROOT="$HOME/RMBench_SVLR" \
+SVLR_RMBENCH_MAX_CYCLES=4 \
+./run_svlr_and_rmbench.sh blocks_ranking_try
+```
+
+`SVLR_RMBENCH_MAX_CYCLES=1` preserves the original single-pass behavior.
+Values above `1` enable repeated VLM -> LLM -> actions -> fresh observation
+cycles inside the same RMBench episode. `EPISODE_NUM` remains the number of
+independent evaluator episodes and is intentionally separate.
+
+The action-batch wait defaults to 300 seconds and can be changed with
+`SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS`.
+
 ## Repositories
 
-Use the matching branches for both repositories:
+The SVLR repository pins the compatible RMBench commit as the
+`benchmark/RMBENCH` submodule. Clone and initialize it with:
 
 ```bash
-git clone https://github.com/Alecbossard/svlr.git ~/svlr-pr6
-git clone https://github.com/Alecbossard/RMBENCH.git ~/RMBench/RMBench
+git clone --recurse-submodules <svlr-repository-url> ~/SVLR_yaw_default_minimal
 ```
 
-RMBench branch used during development:
+`~/RMBench_SVLR` is the sibling development checkout used to create RMBench
+commits. At runtime it is optional: the bundled submodule and the sibling must
+resolve to the same commit.
+
+If the repository was cloned without submodules:
 
 ```bash
-cd ~/RMBench/RMBench
-git checkout svlr-bridge-complete
-```
-
-SVLR branch used during development:
-
-```bash
-cd ~/svlr-pr6
-git checkout svlr-rmbench-complete
+cd ~/SVLR_yaw_default_minimal
+git submodule update --init --recursive
 ```
 
 ## Fast Setup
 
-On a fresh machine, install the two repositories on matching branches:
+On a fresh machine, initialize the submodules, then set up SVLR from inside the
+Python/conda environment that will run SVLR:
 
 ```bash
-git clone https://github.com/Alecbossard/svlr.git ~/svlr-pr6
-git clone https://github.com/Alecbossard/RMBENCH.git ~/RMBench/RMBench
-
-cd ~/svlr-pr6
-git checkout svlr-rmbench-complete
-
-cd ~/RMBench/RMBench
-git checkout svlr-bridge-complete
-```
-
-Then set up SVLR from inside the Python/conda environment that will run SVLR:
-
-```bash
-cd ~/svlr-pr6
+cd ~/SVLR_yaw_default_minimal
+git submodule update --init --recursive
 conda activate SVLR
 bash scripts/setup_rmbench_bridge.sh
 ```
 
-Set up RMBench:
+Set up the bundled RMBench checkout:
 
 ```bash
-cd ~/RMBench/RMBench
+cd ~/SVLR_yaw_default_minimal/benchmark/RMBENCH
 bash script/setup_svlr_bridge.sh
 ```
 
-After that, run terminal 1 and terminal 2 from [Run The Working Swap Blocks Setup](#run-the-working-swap-blocks-setup).
+After that, use the unified launcher below.
 
 ## Main Dependencies
 
@@ -94,7 +109,7 @@ RMBench needs:
 
 - Its `pixi` environment named `svlr`.
 - SAPIEN/Vulkan working enough to render the simulator.
-- The SVLR bridge policy files on branch `svlr-bridge-current`.
+- The bridge policy files from the RMBench commit pinned by the submodule.
 
 ## Grounded-SAM-2 Setup
 
@@ -138,23 +153,14 @@ ollama list
 
 ## Run The Working Swap Blocks Setup
 
-Terminal 1, start SVLR:
-
 ```bash
-cd ~/svlr-pr6
+cd ~/SVLR_yaw_default_minimal
 conda activate SVLR
-SVLR_SEGMENTATION_USE_VLM_IMAGE=1 SVLR_DEBUG_BBOX=1 bash run_svlr_rmbench.sh
+SVLR_RMBENCH_MAX_CYCLES=2 ./run_svlr_and_rmbench.sh swap_blocks
 ```
 
-Terminal 2, start RMBench:
-
-```bash
-cd ~/RMBench/RMBench
-bash policy/SVLR/run_demo.sh
-```
-
-The demo script expands to the full `pixi run -e svlr python script/eval_svlr.py`
-command with the working `swap_blocks` defaults.
+The launcher starts SVLR and the bundled RMBench evaluator, waits for both
+processes, stores isolated logs/results, and cleans up their process groups.
 
 ## Important Environment Variables
 

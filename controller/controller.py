@@ -44,6 +44,12 @@ class RobotController(ABC):
     def close(self) -> None:
         pass
 
+    def get_episode_status(self):
+        return None
+
+    def request_episode_stop(self):
+        return {"ok": False, "supported": False}
+
 
 # ---------------------------------------------------------------------------
 # Controller class (replaces the ROS-based one)
@@ -56,9 +62,15 @@ class Controller:
     Uses HTTP polling instead of rclpy.spin_once / subscriber callbacks.
     """
 
-    def __init__(self, controller: "ControlLoop", robot_controller: RobotController):
+    def __init__(
+        self,
+        controller: "ControlLoop",
+        robot_controller: RobotController,
+        batch_completion_callback=None,
+    ):
         self.controller = controller
         self.node = robot_controller
+        self.batch_completion_callback = batch_completion_callback
 
         self.time_step: float = 0.05  # seconds between loop ticks
         self.max_try_to_find_entity: int = 3
@@ -172,6 +184,8 @@ class Controller:
                                 self.robot_is_idle = True
                                 self.end_action_received = True
                                 self.perception_pipeline_has_run = False
+                                if self.batch_completion_callback is not None:
+                                    self.batch_completion_callback()
                                 continue
 
                 # --- Update robot pose ---

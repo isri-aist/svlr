@@ -30,6 +30,7 @@ class WebRobotController(RobotController):
     ):
         self.base_url = base_url.rstrip("/")
         self._action_send_gate = ActionSendGate()
+        self._remote_episode_id = None
 
         if use_local_camera:
             self.camera_source = create_local_frame_source(
@@ -77,14 +78,41 @@ class WebRobotController(RobotController):
             data = r.json()
             # Return None if the server has no pose yet
             return data.get("pose")
-        except requests.RequestException:
+        except (requests.RequestException, ValueError):
             return None
+
+    def get_episode_status(self):
+        try:
+            response = requests.get(f"{self.base_url}/status", timeout=1.0)
+            response.raise_for_status()
+            status = response.json()
+            if not isinstance(status, dict):
+                self._remote_episode_id = None
+                return None
+            try:
+                self._remote_episode_id = int(status["episode_id"])
+            except (KeyError, TypeError, ValueError):
+                self._remote_episode_id = None
+            return status
+        except (requests.RequestException, ValueError):
+            return None
+
+    def request_episode_stop(self):
+        try:
+            response = requests.post(f"{self.base_url}/stop", timeout=1.0)
+            response.raise_for_status()
+            return response.json()
+        except (requests.RequestException, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
 
     def send_actions(self, action):
         """Send one normalized REST action payload, skipping pending duplicates."""
         payload = normalize_action_payload(action)
         if payload is None:
             return None
+        payload = dict(payload)
+        if self._remote_episode_id is not None:
+            payload["episode_id"] = self._remote_episode_id
 
         if self._action_send_gate.is_duplicate(payload):
             return {"ok": True, "duplicate_skipped": True}
@@ -98,6 +126,16 @@ class WebRobotController(RobotController):
             self._action_send_gate.clear()
             print(f"Failed to send action: {e}")
             return {"ok": False, "error": str(e)}
+
+        try:
+            result = response.json()
+        except ValueError:
+            # Older compatible robot servers may acknowledge with an empty 2xx
+            # response. Keep accepting those while honoring explicit ok=false.
+            result = None
+        if isinstance(result, dict) and result.get("ok") is False:
+            self._action_send_gate.clear()
+            return result
 
         self._action_send_gate.mark_sent(payload)
         return {"ok": True, "duplicate_skipped": False}

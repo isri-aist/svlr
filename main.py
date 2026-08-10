@@ -1,6 +1,8 @@
 import argparse
 import json
+import math
 import os
+import threading
 import time
 import warnings
 
@@ -18,6 +20,9 @@ from control_loop import ControlLoop
 from transformers import logging
 
 logging.set_verbosity_error()
+
+RMBENCH_DEFAULT_MAX_CYCLES = 1
+RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS = 300.0
 
 
 class SVLR:
@@ -53,6 +58,29 @@ class SVLR:
         self._depth_history = []
         self.session_episode_id = 0
         self.debug_rgbd_perception = bool(getattr(self.args, "debug_rgbd_perception", False))
+        self.rmbench_max_cycles = int(
+            getattr(
+                self.args,
+                "rmbench_max_cycles",
+                RMBENCH_DEFAULT_MAX_CYCLES,
+            )
+        )
+        self.rmbench_batch_timeout_seconds = float(
+            getattr(
+                self.args,
+                "rmbench_batch_timeout_seconds",
+                RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS,
+            )
+        )
+        self.rmbench_closed_loop = (
+            str(getattr(self.args, "robot_name", "")).upper() == "RMBENCH"
+            and getattr(self.args, "http_server", None) is not None
+            and self.rmbench_max_cycles > 1
+        )
+        self._rmbench_batch_event = threading.Event()
+        self._rmbench_loop_lock = threading.Lock()
+        self._rmbench_failed_arrangements = []
+        self._rmbench_rejected_outputs = []
 
         self.simulation_mode = False
         self.ros_controller_mode = False
@@ -155,8 +183,18 @@ class SVLR:
             self._send_init_pose_on_startup(robot_controller)
 
         self.robot_controller = Controller(
-            self.controller, robot_controller=robot_controller
+            self.controller,
+            robot_controller=robot_controller,
+            batch_completion_callback=(
+                self._rmbench_batch_event.set if self.rmbench_closed_loop else None
+            ),
         )
+        if self.rmbench_closed_loop:
+            print(
+                "[closed-loop] RMBench enabled "
+                f"max_cycles={self.rmbench_max_cycles} "
+                f"batch_timeout={self.rmbench_batch_timeout_seconds:.1f}s"
+            )
 
     # -------------------------
     # Backend functions
@@ -239,6 +277,11 @@ class SVLR:
             print(f"Failed to send startup init_pose: {exc}")
 
     def process_llm_command(self, prompt):
+        if self.rmbench_closed_loop:
+            return self._process_rmbench_episode(prompt)
+        return self._process_llm_once(prompt)
+
+    def _process_llm_once(self, prompt):
         self.user_prompt = prompt
         skip_action_generation = False
 
@@ -283,6 +326,159 @@ class SVLR:
         else:
             print("LLM processing produced no executable actions")
         return self.llm_output, self.controller.get_readable_actions()
+
+    def _rmbench_episode_status(self):
+        try:
+            return self.camera_controller.get_episode_status()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _rmbench_episode_ended(status):
+        return isinstance(status, dict) and any(
+            status.get(key) is True
+            for key in ("done", "success", "stop_requested")
+        )
+
+    def _wait_for_rmbench_batch(self, episode_id, remote_episode_id):
+        timeout_seconds = float(
+            getattr(
+                self,
+                "rmbench_batch_timeout_seconds",
+                RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS,
+            )
+        )
+        deadline = time.monotonic() + timeout_seconds
+        while episode_id == self.session_episode_id:
+            status = self._rmbench_episode_status()
+            if isinstance(status, dict):
+                current_remote_id = status.get("episode_id")
+                if (
+                    remote_episode_id is not None
+                    and current_remote_id is not None
+                    and current_remote_id != remote_episode_id
+                ):
+                    return "episode_replaced"
+                if self._rmbench_episode_ended(status):
+                    return "episode_ended"
+            remaining_seconds = deadline - time.monotonic()
+            if remaining_seconds <= 0.0:
+                return "batch_timeout"
+            if self._rmbench_batch_event.wait(min(0.2, remaining_seconds)):
+                if episode_id != self.session_episode_id:
+                    return "episode_replaced"
+                status = self._rmbench_episode_status()
+                if isinstance(status, dict):
+                    current_remote_id = status.get("episode_id")
+                    if (
+                        remote_episode_id is not None
+                        and current_remote_id is not None
+                        and current_remote_id != remote_episode_id
+                    ):
+                        return "episode_replaced"
+                if self._rmbench_episode_ended(status):
+                    return "episode_ended"
+                if episode_id != self.session_episode_id:
+                    return "episode_replaced"
+                return "batch_completed"
+        return "episode_replaced"
+
+    def _rmbench_cycle_prompt(self, prompt, cycle):
+        if cycle == 1:
+            return prompt
+        facts = {
+            "cycle": cycle,
+            "maximum_cycles": self.rmbench_max_cycles,
+            "external_episode": "active_and_not_successful",
+            "failed_arrangements": self._rmbench_failed_arrangements,
+            "rejected_outputs": self._rmbench_rejected_outputs,
+        }
+        return (
+            f"{prompt}\n\nClosed-loop RMBench facts:\n"
+            f"{json.dumps(facts, ensure_ascii=False)}\n"
+            "The fresh scene, completed plans and rejected plans are in World memory. "
+            "Before returning action JSON, mentally apply the whole plan to the current "
+            "scene. For arrangement tasks, choose a final arrangement different from "
+            "the current and failed arrangements. For other tasks, use the fresh scene "
+            "to correct the previous attempt without inventing an arrangement task."
+        )
+
+    def _stop_rmbench_episode(self, reason):
+        self.robot_controller.language_pipeline_has_run = False
+        print(f"[closed-loop] stop reason={reason}")
+        try:
+            self.camera_controller.request_episode_stop()
+        except Exception:
+            pass
+
+    def _process_rmbench_episode(self, prompt):
+        if not self._rmbench_loop_lock.acquire(blocking=False):
+            return self.llm_output, self.controller.get_readable_actions()
+        try:
+            if (
+                not str(prompt or "").strip()
+                or not self.robot_controller.robot_is_idle
+                or not self.robot_controller.perception_pipeline_has_run
+            ):
+                return self._process_llm_once(prompt)
+            episode_id = self.session_episode_id
+            status = self._rmbench_episode_status()
+            if self._rmbench_episode_ended(status):
+                return self.llm_output, self.controller.get_readable_actions()
+            remote_episode_id = (
+                status.get("episode_id") if isinstance(status, dict) else None
+            )
+            result = (self.llm_output, self.controller.get_readable_actions())
+
+            for cycle in range(1, self.rmbench_max_cycles + 1):
+                if episode_id != self.session_episode_id:
+                    break
+                print(f"[closed-loop] cycle={cycle}/{self.rmbench_max_cycles}")
+                self._rmbench_batch_event.clear()
+                result = self._process_llm_once(
+                    self._rmbench_cycle_prompt(prompt, cycle)
+                )
+                action_count, _ = self.controller.action_counter()
+
+                if episode_id != self.session_episode_id:
+                    break
+                if action_count <= 0:
+                    rejected = " ".join(str(self.llm_output or "").split())[:1000]
+                    if rejected and rejected not in self._rmbench_rejected_outputs:
+                        self._rmbench_rejected_outputs.append(rejected)
+                    if cycle == self.rmbench_max_cycles:
+                        self._stop_rmbench_episode("maximum_cycles_reached")
+                    continue
+
+                outcome = self._wait_for_rmbench_batch(
+                    episode_id, remote_episode_id
+                )
+                if outcome != "batch_completed":
+                    self.robot_controller.language_pipeline_has_run = False
+                    if outcome == "batch_timeout":
+                        self._stop_rmbench_episode(outcome)
+                    else:
+                        print(f"[closed-loop] stop reason={outcome}")
+                    break
+                if episode_id != self.session_episode_id:
+                    self.robot_controller.language_pipeline_has_run = False
+                    break
+                if cycle == self.rmbench_max_cycles:
+                    self._stop_rmbench_episode("maximum_cycles_reached")
+                    break
+
+                self._depth_history = []
+                if not self._process_vlm_core():
+                    self._stop_rmbench_episode("fresh_observation_failed")
+                    break
+                arrangement = self.controller.world_memory.to_prompt_json(
+                    self.objects_found
+                ).get("current_arrangement", {})
+                if arrangement and arrangement not in self._rmbench_failed_arrangements:
+                    self._rmbench_failed_arrangements.append(arrangement)
+            return result
+        finally:
+            self._rmbench_loop_lock.release()
 
     def continue_llm_command(self, prompt):
         """Generate another memory-aware action batch without rerunning the VLM."""
@@ -331,6 +527,9 @@ class SVLR:
     def _reset_session_state(self, reason: str = "manual"):
         """Reset all per-episode SVLR state without restarting Gradio."""
         self.session_episode_id += 1
+        self._rmbench_batch_event.set()
+        self._rmbench_failed_arrangements = []
+        self._rmbench_rejected_outputs = []
         print(
             f"Resetting SVLR session state "
             f"(episode_id={self.session_episode_id}, reason={reason})"
@@ -984,6 +1183,26 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError("expected a positive integer") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return parsed
+
+
+def _positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError("expected a positive number") from exc
+    if not math.isfinite(parsed) or parsed <= 0.0:
+        raise argparse.ArgumentTypeError("expected a positive number")
+    return parsed
+
+
 def parser_args():
     # Parse arguments
     parser = argparse.ArgumentParser(description="Run the SVLR control loop")
@@ -1196,6 +1415,32 @@ def parser_args():
         "--http_server", type=str, default=None, help="Robot server address"
     )
     parser.add_argument("--port", type=int, default=65500, help="Robot server port")
+    parser.add_argument(
+        "--rmbench-max-cycles",
+        type=_positive_int,
+        default=os.environ.get(
+            "SVLR_RMBENCH_MAX_CYCLES",
+            str(RMBENCH_DEFAULT_MAX_CYCLES),
+        ),
+        help=(
+            "Maximum VLM/LLM/action cycles in one RMBench episode. "
+            "The default 1 preserves single-pass behavior; values above 1 "
+            "enable closed-loop replanning. Environment: "
+            "SVLR_RMBENCH_MAX_CYCLES."
+        ),
+    )
+    parser.add_argument(
+        "--rmbench-batch-timeout-seconds",
+        type=_positive_float,
+        default=os.environ.get(
+            "SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS",
+            str(RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS),
+        ),
+        help=(
+            "Maximum time to wait for one RMBench action batch. "
+            "Environment: SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS."
+        ),
+    )
     parser.add_argument(
         "--gradio-server-name",
         type=str,

@@ -10,8 +10,13 @@ Start the matching SVLR task launcher and RMBench evaluation together.
 Examples:
   ./run_svlr_and_rmbench.sh swap_blocks
   EPISODE_NUM=10 ./run_svlr_and_rmbench.sh cover_blocks
+  RMBENCH_ROOT="$HOME/RMBench_SVLR" \
+    SVLR_RMBENCH_MAX_CYCLES=4 \
+    ./run_svlr_and_rmbench.sh blocks_ranking_try
 
 Optional environment variables:
+  RMBENCH_ROOT                 RMBench checkout to execute
+                               (default: benchmark/RMBENCH submodule).
   RMBENCH_SEED                 Evaluation seed (default: 0).
   RMBENCH_TASK_CONFIG          RMBench task config (default: demo_clean_franka).
   EPISODE_NUM                  Number of episodes (default: 1).
@@ -19,6 +24,10 @@ Optional environment variables:
   RMBENCH_PYTHON               Optional preinstalled RMBench Python interpreter.
   SIM_HOME_CONTROLLED          Pre-VLM xyz/quaternion/gripper home pose
                                (default: 0,-0.15,1.4,0.5,-0.5,0.5,0.5,1.0).
+  SVLR_RMBENCH_MAX_CYCLES      VLM/LLM/action cycles per episode (default: 1).
+                               Values above 1 enable closed-loop replanning.
+  SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS
+                               Maximum wait for one action batch (default: 300).
   SVLR_START_TIMEOUT_SECONDS   Gradio startup timeout (default: 300).
   SVLR_RMBENCH_DRY_RUN=1       Resolve and print launchers without starting them.
 EOF
@@ -44,7 +53,12 @@ if [[ ! -f "$SVLR_LAUNCHER" ]]; then
   exit 2
 fi
 
-RMBENCH_ROOT="$SCRIPT_DIR/benchmark/RMBENCH"
+RMBENCH_ROOT="${RMBENCH_ROOT:-$SCRIPT_DIR/benchmark/RMBENCH}"
+if [[ ! -d "$RMBENCH_ROOT" ]]; then
+  echo "RMBench checkout not found: $RMBENCH_ROOT" >&2
+  exit 2
+fi
+RMBENCH_ROOT="$(cd -- "$RMBENCH_ROOT" && pwd)"
 RMBENCH_EVALUATOR="$RMBENCH_ROOT/script/eval_svlr.py"
 RMBENCH_POLICY_CONFIG="$RMBENCH_ROOT/policy/SVLR/deploy_policy.yml"
 for required_path in \
@@ -54,8 +68,8 @@ for required_path in \
   "$RMBENCH_ROOT/description/task_instruction/$TASK_NAME.json"
 do
   if [[ ! -f "$required_path" ]]; then
-    echo "Bundled RMBench file not found: $required_path" >&2
-    echo "Initialize the benchmark/RMBENCH submodule before launching." >&2
+    echo "RMBench file not found: $required_path" >&2
+    echo "Set RMBENCH_ROOT to a complete RMBench checkout." >&2
     exit 2
   fi
 done
@@ -83,6 +97,8 @@ RMBENCH_TASK_CONFIG="${RMBENCH_TASK_CONFIG:-demo_clean_franka}"
 EPISODE_COUNT="${EPISODE_NUM:-1}"
 RMBENCH_RENDER_FREQ="${RENDER_FREQ:-1}"
 SIM_HOME_CONTROLLED="${SIM_HOME_CONTROLLED:-0,-0.15,1.4,0.5,-0.5,0.5,0.5,1.0}"
+export SVLR_RMBENCH_MAX_CYCLES="${SVLR_RMBENCH_MAX_CYCLES:-1}"
+export SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS="${SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS:-300}"
 if [[ ! "$RMBENCH_SEED" =~ ^[0-9]+$ ]]; then
   echo "RMBENCH_SEED must be a non-negative integer." >&2
   exit 2
@@ -99,9 +115,18 @@ if [[ ! "$RMBENCH_RENDER_FREQ" =~ ^[1-9][0-9]*$ ]]; then
   echo "RENDER_FREQ must be a positive integer." >&2
   exit 2
 fi
+if [[ ! "$SVLR_RMBENCH_MAX_CYCLES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "SVLR_RMBENCH_MAX_CYCLES must be a positive integer." >&2
+  exit 2
+fi
+if [[ ! "$SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS" =~ ^[0-9]+([.][0-9]+)?$ \
+      || ! "$SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS" =~ [1-9] ]]; then
+  echo "SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS must be a positive number." >&2
+  exit 2
+fi
 
 RUN_STAMP="$(date +%Y%m%dT%H%M%S)"
-RUN_NAME="${TASK_NAME}_${EPISODE_COUNT}ep_${RUN_STAMP}"
+RUN_NAME="${TASK_NAME}_${EPISODE_COUNT}ep_${SVLR_RMBENCH_MAX_CYCLES}cycles_${RUN_STAMP}"
 RMBENCH_RUNTIME_DIR="${RMBENCH_RUNTIME_DIR:-/tmp/svlr-rmbench/$TASK_NAME/rmbench/$RUN_NAME}"
 RMBENCH_TMP_DIR="$RMBENCH_RUNTIME_DIR/tmp"
 RMBENCH_DEBUG_DIR="$RMBENCH_RUNTIME_DIR/debug_images"
@@ -155,9 +180,10 @@ RMBENCH_COMMAND=(
 
 echo "[unified launcher] task=$TASK_NAME"
 echo "[unified launcher] SVLR=$SVLR_LAUNCHER"
-echo "[unified launcher] bundled RMBench=$RMBENCH_ROOT"
+echo "[unified launcher] RMBench=$RMBENCH_ROOT"
 echo "[unified launcher] evaluator=$RMBENCH_EVALUATOR"
 echo "[unified launcher] sim_port=$ROBOT_PORT seed=$RMBENCH_SEED episodes=$EPISODE_COUNT"
+echo "[unified launcher] max_cycles=$SVLR_RMBENCH_MAX_CYCLES batch_timeout=${SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS}s"
 echo "[unified launcher] sim_home_controlled=$SIM_HOME_CONTROLLED"
 echo "[unified launcher] Gradio=http://127.0.0.1:$GRADIO_PORT"
 
@@ -241,7 +267,7 @@ mkdir -p \
   "$RMBENCH_DEBUG_DIR" \
   "$RMBENCH_EVAL_DIR"
 
-start_bundled_rmbench() {
+start_rmbench() {
   if command -v setsid >/dev/null 2>&1; then
     setsid bash -c '
       rmbench_root="$1"
@@ -273,7 +299,7 @@ else
   SVLR_PID=$!
 fi
 
-start_bundled_rmbench
+start_rmbench
 
 echo "[unified launcher] started SVLR pid=$SVLR_PID and RMBench pid=$RMBENCH_PID"
 
