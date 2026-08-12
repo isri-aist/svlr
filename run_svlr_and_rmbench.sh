@@ -78,19 +78,27 @@ do
   fi
 done
 
-GRADIO_PORT="$(
-  sed -nE 's/^export SVLR_GRADIO_PORT="([0-9]+)"$/\1/p' "$SVLR_LAUNCHER" \
-    | head -n 1
-)"
+# Launchers declare ports either literally ("7864") or as an overridable
+# default ("${SVLR_GRADIO_PORT:-7864}"); accept both spellings.
+read_launcher_port() {
+  local var_name="$1"
+  local pattern='^export '"$var_name"'="(\$\{'"$var_name"':-)?([0-9]+)\}?"$'
+  sed -nE "s/$pattern/\2/p" "$SVLR_LAUNCHER" | head -n 1
+}
+
+GRADIO_PORT="${SVLR_GRADIO_PORT:-}"
+if [[ -z "$GRADIO_PORT" ]]; then
+  GRADIO_PORT="$(read_launcher_port SVLR_GRADIO_PORT)"
+fi
 if [[ ! "$GRADIO_PORT" =~ ^[0-9]+$ ]]; then
   echo "Could not read SVLR_GRADIO_PORT from $SVLR_LAUNCHER" >&2
   exit 2
 fi
 
-ROBOT_PORT="$(
-  sed -nE 's/^export SVLR_ROBOT_PORT="([0-9]+)"$/\1/p' "$SVLR_LAUNCHER" \
-    | head -n 1
-)"
+ROBOT_PORT="${SVLR_ROBOT_PORT:-}"
+if [[ -z "$ROBOT_PORT" ]]; then
+  ROBOT_PORT="$(read_launcher_port SVLR_ROBOT_PORT)"
+fi
 if [[ ! "$ROBOT_PORT" =~ ^[0-9]+$ ]]; then
   echo "Could not read SVLR_ROBOT_PORT from $SVLR_LAUNCHER" >&2
   exit 2
@@ -131,7 +139,8 @@ fi
 
 RUN_STAMP="$(date +%Y%m%dT%H%M%S)"
 RUN_NAME="${TASK_NAME}_${EPISODE_COUNT}ep_${SVLR_RMBENCH_MAX_CYCLES}cycles_${RUN_STAMP}"
-RMBENCH_RUNTIME_DIR="${RMBENCH_RUNTIME_DIR:-/tmp/svlr-rmbench/$TASK_NAME/rmbench/$RUN_NAME}"
+OUTPUT_DIR="${OUTPUT_DIR:-/tmp/svlr-rmbench}"
+RMBENCH_RUNTIME_DIR="${RMBENCH_RUNTIME_DIR:-$OUTPUT_DIR/$TASK_NAME/rmbench/$RUN_NAME}"
 RMBENCH_TMP_DIR="$RMBENCH_RUNTIME_DIR/tmp"
 RMBENCH_DEBUG_DIR="$RMBENCH_RUNTIME_DIR/debug_images"
 RMBENCH_EVAL_DIR="$RMBENCH_RUNTIME_DIR/eval_result"

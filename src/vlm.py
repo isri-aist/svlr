@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -257,6 +258,9 @@ class VLM:
     def run(self):
         """Run one structured visual inventory request without response fusion."""
         start = time.perf_counter()
+        ollama_base_url = os.environ.get(
+            "SVLR_OLLAMA_URL", "http://127.0.0.1:11434"
+        ).rstrip("/")
         schema = {
             "type": "object",
             "properties": {
@@ -288,7 +292,7 @@ class VLM:
 
         try:
             response = requests.post(
-                "http://localhost:11434/api/generate",
+                f"{ollama_base_url}/api/generate",
                 json=payload,
                 stream=False,
                 timeout=(10.0, 75.0),
@@ -313,8 +317,11 @@ class VLM:
 
     def use_as_a_llm(self, prompt: str):
         start = time.time()
+        ollama_base_url = os.environ.get(
+            "SVLR_OLLAMA_URL", "http://127.0.0.1:11434"
+        ).rstrip("/")
         response = requests.post(
-            "http://localhost:11434/api/generate",
+            f"{ollama_base_url}/api/generate",
             json={
                 "model": self.name,
                 "prompt": prompt,

@@ -194,6 +194,9 @@ class LLM:
         if self.llm_is_vlm or self.provider == "Ollama":
             full_prompt = self.render_prompt(prompt)
             timeout_s = max(1.0, self._env_float("SVLR_LLM_TIMEOUT_SECONDS", 75.0))
+            ollama_base_url = os.environ.get(
+                "SVLR_OLLAMA_URL", "http://127.0.0.1:11434"
+            ).rstrip("/")
             payload = {
                 "model": self.model_name,
                 "prompt": full_prompt,
@@ -227,7 +230,7 @@ class LLM:
             )
             start = time.perf_counter()
             response = requests.post(
-                "http://localhost:11434/api/generate",
+                f"{ollama_base_url}/api/generate",
                 json=payload,
                 stream=True,
                 timeout=(10.0, timeout_s),
