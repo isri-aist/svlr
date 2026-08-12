@@ -11,6 +11,7 @@ from main import (
     SVLR,
     parser_args,
 )
+from src.world_memory import WorldMemory
 
 
 class _Response:
@@ -32,9 +33,38 @@ class _EmptyResponse(_Response):
 class _Memory:
     def __init__(self):
         self.arrangement = {}
+        self.completed_batch_history = []
+        self.rejected_plans = []
+        self.visible_objects = None
 
     def to_prompt_json(self, _objects):
-        return {"current_arrangement": dict(self.arrangement)}
+        return {
+            "current_arrangement": dict(self.arrangement),
+            "rejected_plans": list(self.rejected_plans),
+            "visible_objects": list(
+                self.arrangement
+                if self.visible_objects is None
+                else self.visible_objects
+            ),
+        }
+
+    trial_arrangement_after = staticmethod(WorldMemory.trial_arrangement_after)
+
+    def record_latest_batch_outcome(
+        self,
+        outcome,
+        *,
+        cycle=None,
+        observed_arrangement=None,
+    ):
+        if not self.completed_batch_history:
+            return False
+        latest = self.completed_batch_history[-1]
+        latest["external_outcome"] = outcome
+        latest["cycle"] = cycle
+        if observed_arrangement is not None:
+            latest["observed_arrangement_after"] = dict(observed_arrangement)
+        return True
 
 
 class _Controller:
@@ -74,7 +104,7 @@ def _svlr(max_cycles=3, batch_timeout_seconds=1.0):
     instance.rmbench_batch_timeout_seconds = batch_timeout_seconds
     instance._rmbench_loop_lock = threading.Lock()
     instance._rmbench_batch_event = threading.Event()
-    instance._rmbench_failed_arrangements = []
+    instance._rmbench_reasoning_cycles = 0
     instance._rmbench_rejected_outputs = []
     instance._depth_history = []
     instance.objects_found = []
@@ -85,7 +115,7 @@ def _svlr(max_cycles=3, batch_timeout_seconds=1.0):
     return instance
 
 
-def test_failed_batch_reobserves_and_replans_with_failed_arrangement():
+def test_active_batch_reobserves_and_replans_with_completed_history():
     instance = _svlr()
     prompts = []
     outcomes = iter(["batch_completed", "episode_ended"])
@@ -104,14 +134,31 @@ def test_failed_batch_reobserves_and_replans_with_failed_arrangement():
 
     instance._process_llm_once = plan
     instance._process_vlm_core = perceive
-    instance._wait_for_rmbench_batch = lambda *_: next(outcomes)
+    def wait_for_batch(*_):
+        outcome = next(outcomes)
+        if outcome == "batch_completed":
+            instance.controller.world_memory.completed_batch_history.append(
+                {
+                    "actions": [{"action": "press", "target": "button"}],
+                    "arrangement_after": {
+                        "blue cube": "red cube initial position"
+                    },
+                    "external_outcome": "pending",
+                }
+            )
+        return outcome
+
+    instance._wait_for_rmbench_batch = wait_for_batch
 
     result = instance._process_rmbench_episode("rank the cubes")
 
     assert result == ("plan-2", "actions")
     assert len(prompts) == 2
-    assert "active_and_not_successful" in prompts[1]
+    assert "active_after_previous_cycle" in prompts[1]
     assert "blue cube" in prompts[1]
+    assert instance.controller.world_memory.completed_batch_history[-1][
+        "external_outcome"
+    ] == "episode_active"
     assert instance.camera_controller.stop_calls == 0
 
 
@@ -133,7 +180,8 @@ def test_success_during_first_batch_does_not_start_a_second_cycle():
 
     instance._process_rmbench_episode("press the button")
 
-    assert calls == ["press the button"]
+    assert len(calls) == 1
+    assert calls[0].startswith("press the button\n\nIterative execution facts:")
     assert instance.camera_controller.stop_calls == 0
 
 
@@ -172,6 +220,43 @@ def test_no_executable_plan_retries_configured_cycles_then_stops():
     assert len(calls) == 3
     assert "invalid-1" in calls[1]
     assert instance.camera_controller.stop_calls == 1
+
+
+def test_cycle_prompt_keeps_task_semantics_with_the_llm():
+    instance = _svlr(max_cycles=12)
+
+    prompt = instance._rmbench_cycle_prompt("try the task", 1)
+
+    assert '"external_episode": "active_before_first_cycle"' in prompt
+    assert "There is no required confirmation action" in prompt
+    assert "whether, when, or how often to use press" in prompt
+    assert "not ended after that batch" in prompt
+    assert "failed_arrangements" not in prompt
+    assert "never retry an arrangement" not in prompt.lower()
+
+
+def test_world_memory_serializes_bounded_batch_outcomes():
+    memory = WorldMemory()
+    for cycle in range(1, 14):
+        memory.record_completed_batch(
+            [{"action": "press", "target": f"button_{cycle}"}]
+        )
+        memory.record_latest_batch_outcome("episode_active", cycle=cycle)
+
+    batches = memory.to_prompt_json()["completed_batch_history"]
+
+    assert len(batches) == 12
+    assert batches[0]["cycle"] == 2
+    assert batches[-1]["cycle"] == 13
+
+
+def test_rmbench_cycles_have_no_fixed_upper_bound(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["main.py", "--rmbench-max-cycles", "13"],
+    )
+    assert parser_args().rmbench_max_cycles == 13
 
 
 def test_reset_generation_stops_waiting_for_an_old_episode():
@@ -246,7 +331,7 @@ def test_rmbench_cycle_environment_and_safe_defaults(monkeypatch):
 
     assert args.rmbench_max_cycles == 5
     assert args.rmbench_batch_timeout_seconds == 7.5
-    assert RMBENCH_DEFAULT_MAX_CYCLES == 1
+    assert RMBENCH_DEFAULT_MAX_CYCLES == 12
     assert RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS == 300.0
 
 

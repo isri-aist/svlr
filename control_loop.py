@@ -289,6 +289,7 @@ class ControlLoop:
 
         self.perception.reset_all_session()
         self.perception.environment_description_list = []
+        self.perception.vlm_known_object_names = []
         self.perception.debug_records = []
         self.perception.frame_with_masks_and_centers = None
         self.perception.image = None

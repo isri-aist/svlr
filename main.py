@@ -21,7 +21,7 @@ from transformers import logging
 
 logging.set_verbosity_error()
 
-RMBENCH_DEFAULT_MAX_CYCLES = 1
+RMBENCH_DEFAULT_MAX_CYCLES = 12
 RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS = 300.0
 
 
@@ -79,7 +79,7 @@ class SVLR:
         )
         self._rmbench_batch_event = threading.Event()
         self._rmbench_loop_lock = threading.Lock()
-        self._rmbench_failed_arrangements = []
+        self._rmbench_reasoning_cycles = 0
         self._rmbench_rejected_outputs = []
 
         self.simulation_mode = False
@@ -384,24 +384,88 @@ class SVLR:
         return "episode_replaced"
 
     def _rmbench_cycle_prompt(self, prompt, cycle):
-        if cycle == 1:
-            return prompt
+        memory = self.controller.world_memory
+        prompt_memory = memory.to_prompt_json(self.objects_found)
+        previous_cycles = [
+            {
+                "cycle": batch.get("cycle"),
+                "actions": batch.get("actions", []),
+                "state_after": memory.trial_arrangement_after(batch),
+                "external_result": batch.get("external_outcome"),
+            }
+            for batch in memory.completed_batch_history
+        ]
+        current_state = prompt_memory.get("current_arrangement", {})
+        rejected_plans = prompt_memory.get("rejected_plans", [])
+        last_rejection = rejected_plans[-1] if rejected_plans else None
+        validator_errors = (
+            last_rejection.get("errors", [])
+            if isinstance(last_rejection, dict)
+            else []
+        )
         facts = {
             "cycle": cycle,
             "maximum_cycles": self.rmbench_max_cycles,
-            "external_episode": "active_and_not_successful",
-            "failed_arrangements": self._rmbench_failed_arrangements,
+            "external_episode": (
+                "active_after_previous_cycle"
+                if previous_cycles
+                else "active_before_first_cycle"
+            ),
+            "current_state": current_state,
+            "previous_cycles": previous_cycles,
+            "last_validator_rejection": last_rejection,
             "rejected_outputs": self._rmbench_rejected_outputs,
         }
         return (
-            f"{prompt}\n\nClosed-loop RMBench facts:\n"
+            f"{prompt}\n\nIterative execution facts:\n"
             f"{json.dumps(facts, ensure_ascii=False)}\n"
-            "The fresh scene, completed plans and rejected plans are in World memory. "
-            "Before returning action JSON, mentally apply the whole plan to the current "
-            "scene. For arrangement tasks, choose a final arrangement different from "
-            "the current and failed arrangements. For other tasks, use the fresh scene "
-            "to correct the previous attempt without inventing an arrangement task."
+            "Execution contract for this reasoning cycle:\n"
+            "- Use previous_cycles and completed_batch_history as factual same-episode "
+            "history: they contain prior actions, resulting states, and external results.\n"
+            "- external_result='episode_active' means only that the external episode had "
+            "not ended after that batch. Do not infer by itself that the actions or final "
+            "state were wrong. Decide what to do next from the User Command, the fresh "
+            "current observation, and the full history.\n"
+            "- Choose the task-appropriate action batch yourself, including whether, when, "
+            "or how often to use press. There is no required confirmation action. If a "
+            "later decision depends on external feedback, end this batch at that decision "
+            "boundary; otherwise include the actions needed for the task.\n"
+            "- If the validator rejected a plan, correct its exact physical or parameter "
+            f"errors before retrying: {json.dumps(validator_errors, ensure_ascii=False)}.\n"
+            "- Silently simulate physical feasibility and slot occupancy after every "
+            "proposed action. Never place into an occupied single-occupancy slot; first "
+            "move its current occupant. Use 'free workspace position' as a temporary "
+            "buffer when needed, never as an unrequested final destination. Read occupied "
+            "slots from current_state rather than assuming an object is still at its own "
+            "initial position.\n"
+            "- Use the fresh scene and the full history to decide the next batch, and "
+            "return JSON actions only."
         )
+
+    def _record_rmbench_batch_outcome(self, cycle, outcome, *, observed=False):
+        memory = self.controller.world_memory
+        prompt_memory = memory.to_prompt_json(self.objects_found)
+        arrangement = prompt_memory.get("current_arrangement", {})
+        if observed:
+            visible_names = set(prompt_memory.get("visible_objects", []))
+            arrangement = {
+                name: slot
+                for name, slot in arrangement.items()
+                if name in visible_names
+            }
+        memory.record_latest_batch_outcome(
+            outcome,
+            cycle=cycle,
+            observed_arrangement=arrangement if observed else None,
+        )
+
+    def _claim_rmbench_reasoning_cycle(self):
+        completed = int(getattr(self, "_rmbench_reasoning_cycles", 0))
+        if completed >= self.rmbench_max_cycles:
+            return None
+        completed += 1
+        self._rmbench_reasoning_cycles = completed
+        return completed
 
     def _stop_rmbench_episode(self, reason):
         self.robot_controller.language_pipeline_has_run = False
@@ -430,11 +494,18 @@ class SVLR:
             )
             result = (self.llm_output, self.controller.get_readable_actions())
 
-            for cycle in range(1, self.rmbench_max_cycles + 1):
+            while True:
                 if episode_id != self.session_episode_id:
+                    break
+                cycle = self._claim_rmbench_reasoning_cycle()
+                if cycle is None:
+                    self._stop_rmbench_episode("maximum_cycles_reached")
                     break
                 print(f"[closed-loop] cycle={cycle}/{self.rmbench_max_cycles}")
                 self._rmbench_batch_event.clear()
+                completed_batches_before = len(
+                    self.controller.world_memory.completed_batch_history
+                )
                 result = self._process_llm_once(
                     self._rmbench_cycle_prompt(prompt, cycle)
                 )
@@ -448,6 +519,7 @@ class SVLR:
                         self._rmbench_rejected_outputs.append(rejected)
                     if cycle == self.rmbench_max_cycles:
                         self._stop_rmbench_episode("maximum_cycles_reached")
+                        break
                     continue
 
                 outcome = self._wait_for_rmbench_batch(
@@ -455,6 +527,22 @@ class SVLR:
                 )
                 if outcome != "batch_completed":
                     self.robot_controller.language_pipeline_has_run = False
+                    if outcome == "episode_ended":
+                        status = self._rmbench_episode_status()
+                        if (
+                            isinstance(status, dict)
+                            and status.get("success") is True
+                        ):
+                            if (
+                                len(self.controller.world_memory.completed_batch_history)
+                                <= completed_batches_before
+                            ):
+                                self.controller.action.commit_completed_actions()
+                            if (
+                                len(self.controller.world_memory.completed_batch_history)
+                                > completed_batches_before
+                            ):
+                                self._record_rmbench_batch_outcome(cycle, "success")
                     if outcome == "batch_timeout":
                         self._stop_rmbench_episode(outcome)
                     else:
@@ -463,38 +551,70 @@ class SVLR:
                 if episode_id != self.session_episode_id:
                     self.robot_controller.language_pipeline_has_run = False
                     break
-                if cycle == self.rmbench_max_cycles:
-                    self._stop_rmbench_episode("maximum_cycles_reached")
-                    break
-
+                if (
+                    len(self.controller.world_memory.completed_batch_history)
+                    > completed_batches_before
+                ):
+                    # This is a lifecycle fact, not a task-level failure verdict.
+                    self._record_rmbench_batch_outcome(cycle, "episode_active")
                 self._depth_history = []
                 if not self._process_vlm_core():
                     self._stop_rmbench_episode("fresh_observation_failed")
                     break
-                arrangement = self.controller.world_memory.to_prompt_json(
-                    self.objects_found
-                ).get("current_arrangement", {})
-                if arrangement and arrangement not in self._rmbench_failed_arrangements:
-                    self._rmbench_failed_arrangements.append(arrangement)
+                if (
+                    len(self.controller.world_memory.completed_batch_history)
+                    > completed_batches_before
+                ):
+                    self._record_rmbench_batch_outcome(
+                        cycle,
+                        "episode_active",
+                        observed=True,
+                    )
+                if cycle == self.rmbench_max_cycles:
+                    self._stop_rmbench_episode("maximum_cycles_reached")
+                    break
             return result
         finally:
             self._rmbench_loop_lock.release()
 
     def continue_llm_command(self, prompt):
         """Generate another memory-aware action batch without rerunning the VLM."""
+        if not self.rmbench_closed_loop:
+            return self._continue_llm_command_once(prompt)
+        if not self._rmbench_loop_lock.acquire(blocking=False):
+            return {"ok": False, "reason": "closed_loop_active"}
+        try:
+            return self._continue_llm_command_once(prompt)
+        finally:
+            self._rmbench_loop_lock.release()
+
+    def _continue_llm_command_once(self, prompt):
         if not self.robot_controller.robot_is_idle:
             return {"ok": False, "reason": "robot_busy"}
+        if self.robot_controller.language_pipeline_has_run:
+            return {"ok": False, "reason": "actions_pending"}
         if not self.objects_found:
             return {"ok": False, "reason": "no_perception_objects"}
 
-        # The last completed batch has already been committed to WorldMemory.
-        # Bring the retained entities to those robot-side poses so pick geometry
-        # is current even though this continuation deliberately avoids another
-        # expensive VLM call.
-        self.controller.sync_environment_positions_from_memory(self.objects_found)
-        self.robot_controller.perception_pipeline_has_run = True
+        if not self.robot_controller.perception_pipeline_has_run:
+            self.controller.sync_environment_positions_from_memory(self.objects_found)
+            self.robot_controller.perception_pipeline_has_run = True
+        else:
+            print("Using fresh VLM positions for memory-aware continuation")
+        if self.rmbench_closed_loop:
+            cycle = self._claim_rmbench_reasoning_cycle()
+            if cycle is None:
+                self._stop_rmbench_episode("maximum_cycles_reached")
+                return {
+                    "ok": False,
+                    "reason": "maximum_cycles_reached",
+                    "action_size": 0,
+                    "llm_output": "",
+                    "actions": "",
+                }
+            prompt = self._rmbench_cycle_prompt(prompt, cycle)
         self.last_user_prompt = ""
-        llm_output, readable_actions = self.process_llm_command(prompt)
+        llm_output, readable_actions = self._process_llm_once(prompt)
         action_size, _ = self.controller.action_counter()
         return {
             "ok": bool(action_size > 0),
@@ -528,7 +648,7 @@ class SVLR:
         """Reset all per-episode SVLR state without restarting Gradio."""
         self.session_episode_id += 1
         self._rmbench_batch_event.set()
-        self._rmbench_failed_arrangements = []
+        self._rmbench_reasoning_cycles = 0
         self._rmbench_rejected_outputs = []
         print(
             f"Resetting SVLR session state "
@@ -1424,8 +1544,8 @@ def parser_args():
         ),
         help=(
             "Maximum VLM/LLM/action cycles in one RMBench episode. "
-            "The default 1 preserves single-pass behavior; values above 1 "
-            "enable closed-loop replanning. Environment: "
+            "The default is 12; set 1 to preserve single-pass behavior. "
+            "Environment: "
             "SVLR_RMBENCH_MAX_CYCLES."
         ),
     )

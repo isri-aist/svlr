@@ -24,8 +24,8 @@ Optional environment variables:
   RMBENCH_PYTHON               Optional preinstalled RMBench Python interpreter.
   SIM_HOME_CONTROLLED          Pre-VLM xyz/quaternion/gripper home pose
                                (default: 0,-0.15,1.4,0.5,-0.5,0.5,0.5,1.0).
-  SVLR_RMBENCH_MAX_CYCLES      VLM/LLM/action cycles per episode (default: 1).
-                               Values above 1 enable closed-loop replanning.
+  SVLR_RMBENCH_MAX_CYCLES      VLM/LLM/action cycles per episode.
+                               Default: 12. Set 1 for single-pass behavior.
   SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS
                                Maximum wait for one action batch (default: 300).
   SVLR_START_TIMEOUT_SECONDS   Gradio startup timeout (default: 300).
@@ -109,7 +109,7 @@ RMBENCH_TASK_CONFIG="${RMBENCH_TASK_CONFIG:-demo_clean_franka}"
 EPISODE_COUNT="${EPISODE_NUM:-1}"
 RMBENCH_RENDER_FREQ="${RENDER_FREQ:-1}"
 SIM_HOME_CONTROLLED="${SIM_HOME_CONTROLLED:-0,-0.15,1.4,0.5,-0.5,0.5,0.5,1.0}"
-export SVLR_RMBENCH_MAX_CYCLES="${SVLR_RMBENCH_MAX_CYCLES:-1}"
+export SVLR_RMBENCH_MAX_CYCLES="${SVLR_RMBENCH_MAX_CYCLES:-12}"
 export SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS="${SVLR_RMBENCH_BATCH_TIMEOUT_SECONDS:-300}"
 if [[ ! "$RMBENCH_SEED" =~ ^[0-9]+$ ]]; then
   echo "RMBENCH_SEED must be a non-negative integer." >&2

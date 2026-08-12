@@ -237,13 +237,21 @@ class ActionManager:
         }
         picked_names.discard(None)
         remembered_arrangement = self.world_memory._current_symbolic_arrangement()
+        known_movable_names = set(picked_names)
+        for completed_batch in self.world_memory.completed_batch_history:
+            known_movable_names.update(
+                str(action.get("object"))
+                for action in completed_batch.get("actions", [])
+                if action.get("action") == "pick_and_place"
+                and action.get("object")
+            )
         # Only objects manipulated by this plan occupy exchange slots.  Static
         # supports naturally coincide with their own initial coordinates; they
         # are surfaces, not blockers for placing a movable object there.
         occupied = {
             slot: name
             for name, slot in remembered_arrangement.items()
-            if name in picked_names and slot.endswith(" initial position")
+            if name in known_movable_names and slot.endswith(" initial position")
         }
         # Keep the full mapping while ``occupied`` above is restricted to
         # manipulated objects.
@@ -327,7 +335,8 @@ class ActionManager:
         if not self.pending_memory_updates:
             return
 
-        for pending_update in self.pending_memory_updates:
+        completed_batch = list(self.pending_memory_updates)
+        for pending_update in completed_batch:
             if pending_update["action"] == "pick_and_place":
                 self.world_memory.apply_successful_pick_and_place(
                     object_name=pending_update["object"],
@@ -346,6 +355,7 @@ class ActionManager:
                     pending_update.get("object_position_before_pick"),
                 )
 
+        self.world_memory.record_completed_batch(completed_batch)
         self.pending_memory_updates = []
         print("World memory updated after successful action sequence")
         print(self.world_memory.to_prompt())

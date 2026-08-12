@@ -38,7 +38,9 @@ class PromptGenerator:
         memory_rules = (
             "Memory usage rules:\n"
             "- Use World memory JSON only as context for reasoning over previously seen objects and past successful actions.\n"
-            "- completed_action_history lists only action batches acknowledged by the robot; current_arrangement maps each object to the initial-position slot it occupies now. Do not repeat a rejected plan.\n"
+            "- completed_action_history lists acknowledged actions. completed_batch_history groups fully executed LLM calls with their resulting arrangement and external outcome.\n"
+            "- current_arrangement maps each object to the initial-position slot it occupies now. Treat each external outcome as factual feedback, not as a hard rule about what state or action must come next.\n"
+            "- rejected_plans lists action batches blocked before execution and the physical or parameter errors that must be corrected.\n"
             "- Robot action parameters must still use executable object names from the current scene.\n"
             "- When an object lists action_alias, use that alias in action parameters for spatial requests. The runtime resolves it to the internal instance.\n"
             "- Numeric instance suffixes are opaque identity keys and never encode left, middle, right, top, or bottom.\n"

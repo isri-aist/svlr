@@ -53,6 +53,7 @@ class WorldMemory:
         self.last_successful_action: Optional[Dict[str, str]] = None
         self.last_successful_pick_and_place: Optional[Dict[str, str]] = None
         self.completed_action_history: List[Dict[str, str]] = []
+        self.completed_batch_history: List[Dict[str, object]] = []
         self.rejected_plans: List[Dict[str, object]] = []
 
     # ------------------------------------------------------------------
@@ -255,6 +256,60 @@ class WorldMemory:
         if rejected not in self.rejected_plans:
             self._append_bounded(self.rejected_plans, rejected, limit=8)
 
+    def record_completed_batch(self, actions: List[Dict[str, object]]):
+        """Group one acknowledged LLM batch for later iterative reasoning."""
+        compact_actions = []
+        for item in actions or []:
+            compact_action: Dict[str, str] = {
+                "action": str(item.get("action", ""))
+            }
+            for key in ("object", "destination", "target"):
+                value = item.get(key)
+                if value is not None:
+                    compact_action[key] = str(value)
+            compact_actions.append(compact_action)
+
+        if not compact_actions:
+            return
+
+        self._append_bounded(
+            self.completed_batch_history,
+            {
+                "actions": compact_actions,
+                "arrangement_after": self._current_symbolic_arrangement(),
+                "external_outcome": "pending",
+            },
+            limit=12,
+        )
+
+    def record_latest_batch_outcome(
+        self,
+        outcome: str,
+        *,
+        cycle: Optional[int] = None,
+        observed_arrangement: Optional[Dict[str, str]] = None,
+    ) -> bool:
+        """Attach generic external feedback to the latest acknowledged batch."""
+        if not self.completed_batch_history:
+            return False
+
+        latest = self.completed_batch_history[-1]
+        latest["external_outcome"] = str(outcome)
+        if cycle is not None:
+            latest["cycle"] = int(cycle)
+        if observed_arrangement is not None:
+            latest["observed_arrangement_after"] = dict(observed_arrangement)
+        return True
+
+    @staticmethod
+    def trial_arrangement_after(batch: Dict[str, object]) -> Dict[str, str]:
+        """Return the freshest observed arrangement, falling back to prediction."""
+        observed = batch.get("observed_arrangement_after")
+        if isinstance(observed, dict) and observed:
+            return observed
+        predicted = batch.get("arrangement_after")
+        return predicted if isinstance(predicted, dict) else {}
+
     def _current_symbolic_arrangement(self) -> Dict[str, str]:
         """Describe current poses only in terms of camera-observed initial slots."""
         initial_slots = {
@@ -328,6 +383,7 @@ class WorldMemory:
             "last_successful_action": self.last_successful_action,
             "last_successful_pick_and_place": self.last_successful_pick_and_place,
             "completed_action_history": list(self.completed_action_history),
+            "completed_batch_history": list(self.completed_batch_history),
             "current_arrangement": self._current_symbolic_arrangement(),
             "rejected_plans": list(self.rejected_plans),
         }

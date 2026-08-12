@@ -2275,7 +2275,6 @@ class Perception:
             ),
         )
         entities_name_found = vlm.run_and_parse()
-        self._remember_vlm_object_names(entities_name_found)
         self._save_labo_text("initial_vlm_prompt.txt", vlm.prompt)
         self._save_labo_text("initial_vlm_raw.txt", vlm.raw_output)
         self._save_labo_text(
@@ -2288,6 +2287,13 @@ class Perception:
 
         print("Starting Segmentation")
         self.segmentation(self.segmentation_image)
+        self._remember_vlm_object_names(
+            [
+                entity.name
+                for entity in self.environment_description_list
+                if getattr(entity, "found", True)
+            ]
+        )
 
         self.last_vlm_seconds = (
             vlm.last_inference_seconds + self.candidate_refinement_seconds

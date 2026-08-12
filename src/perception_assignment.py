@@ -212,11 +212,6 @@ SUPPORT_CLASS_LABELS = {
     "shelf",
 }
 
-# A cube has measurable vertical relief in RGB-D.  This physical category
-# property is independent of any RMBench task, scene, instruction, or seed.
-CUBE_MIN_RAISED_Z_EXTENT_M = 0.01
-
-
 def reference_classes_allow_overlap(first_class: str, second_class: str) -> bool:
     """Allow one support/container and one carried object to share pixels."""
     first = str(first_class or "").strip()
@@ -491,7 +486,7 @@ class CandidateAssigner:
         ref: VisualReference,
         candidate: DetectionCandidate,
     ) -> float:
-        """Score category shape only when dense observed geometry is available."""
+        """Score generic support context without trusting partial-mask height."""
         inside_support = bool(candidate.metadata.get("inside_support_region"))
         context_score = 0.0
         if ref.class_label == "cube" and inside_support:
@@ -499,18 +494,6 @@ class CandidateAssigner:
         elif ref.class_label == "red button" and inside_support:
             context_score -= 2.0
 
-        stats = candidate.metadata.get("world_xyz_stats", {}) or {}
-        try:
-            z_extent_m = float(stats.get("z_extent_m"))
-        except (TypeError, ValueError):
-            return context_score
-        if not np.isfinite(z_extent_m):
-            return context_score
-
-        if ref.class_label == "cube":
-            if z_extent_m < CUBE_MIN_RAISED_Z_EXTENT_M:
-                return context_score - 4.0
-            return context_score + 1.0
         return context_score
 
     @staticmethod
