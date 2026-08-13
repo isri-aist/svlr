@@ -24,6 +24,12 @@ logging.set_verbosity_error()
 RMBENCH_DEFAULT_MAX_CYCLES = 12
 RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS = 300.0
 
+# Manual (non-LLM) moves driven from the Gradio UI. A clicked point sits on the
+# surface of whatever the operator aimed at, so the TCP is sent above it by
+# default rather than into it; the offset is editable in the interface.
+MANUAL_MOVE_DEFAULT_Z_OFFSET_M = 0.05
+MANUAL_MOVE_TIMEOUT_SECONDS = 30.0
+
 
 class SVLR:
     """Scalable Visual Language Robotics (SVLR) Interface"""
@@ -248,21 +254,33 @@ class SVLR:
 
         time.sleep(timeout_sec)
 
-    def _wait_for_startup_init_done(self, robot_controller, timeout_s: float = 30.0):
-        """Consume the startup init completion signal before normal actions start."""
+    def _wait_for_end_action(self, robot_controller, description, timeout_s: float = 30.0):
+        """Consume one completion signal so it cannot leak into the next action.
+
+        Used by every command SVLR sends outside the control loop (the startup
+        init pose and the manual UI moves). The flag is reset on timeout too:
+        a stale True would otherwise make the following action look finished
+        before the robot has moved.
+        """
         deadline = time.monotonic() + timeout_s
         poll_interval_s = 0.1
 
         while time.monotonic() < deadline:
             if robot_controller.end_action_received():
                 robot_controller.reset_end_action()
-                print("Startup init_pose completed")
+                print(f"{description} completed")
                 return True
             self._spin_robot_controller_once(robot_controller, poll_interval_s)
 
         robot_controller.reset_end_action()
-        print("Startup init_pose completion not received before timeout; continuing")
+        print(f"{description} completion not received before timeout; continuing")
         return False
+
+    def _wait_for_startup_init_done(self, robot_controller, timeout_s: float = 30.0):
+        """Consume the startup init completion signal before normal actions start."""
+        return self._wait_for_end_action(
+            robot_controller, "Startup init_pose", timeout_s=timeout_s
+        )
 
     def _send_init_pose_on_startup(self, robot_controller):
         """Send the configured init pose once when SVLR starts.
@@ -291,6 +309,205 @@ class SVLR:
         except Exception as exc:
             robot_controller.reset_end_action()
             print(f"Failed to send startup init_pose: {exc}")
+
+    # -------------------------
+    # Manual robot control (Gradio click-to-move and home button)
+    # -------------------------
+
+    def _manual_control_blocked_reason(self):
+        """Why a manual command must not be sent right now, or None."""
+        if self.perception_pipeline_is_running:
+            return "perception is running"
+        if self.robot_controller.language_pipeline_has_run:
+            return "an LLM action batch is still running"
+        if not self.robot_controller.robot_is_idle:
+            return "the robot is busy"
+        return None
+
+    def _robot_action_class(self):
+        action_manager = getattr(self.controller, "action", None)
+        return getattr(action_manager, "robot_action_class", None)
+
+    def _depth_at_pixel(self, pixel, radius: int = 3):
+        """Median valid depth in a small window, in metres, or None."""
+        depth = self.depth_image_m
+        if depth is None:
+            return None
+        depth = np.asarray(depth, dtype=np.float32)
+        if depth.ndim != 2 or depth.size == 0:
+            return None
+        height, width = depth.shape
+        u, v = int(round(float(pixel[0]))), int(round(float(pixel[1])))
+        if not (0 <= u < width and 0 <= v < height):
+            return None
+        window = depth[
+            max(0, v - radius) : min(height, v + radius + 1),
+            max(0, u - radius) : min(width, u + radius + 1),
+        ]
+        valid = window[np.isfinite(window) & (window > 0.0)]
+        if valid.size == 0:
+            return None
+        return float(np.median(valid))
+
+    def _world_point_at_pixel(self, pixel):
+        """Robot-frame XYZ under an RGB pixel, plus the estimator that found it.
+
+        The dense world-XYZ path is the same one perception uses for action
+        points, so a clicked point and a detected object are placed by identical
+        geometry. Single-pixel deprojection is the fallback for setups without
+        a dense cloud; it carries the usual perspective bias.
+        """
+        camera = getattr(self.controller.perception, "robot_camera", None)
+        if camera is None:
+            return None, "camera geometry is unavailable"
+
+        try:
+            pose = camera.pixel_to_sim_world_robot_pose(list(pixel))
+        except Exception as exc:
+            print(f"[click-to-move] dense world XYZ failed: {exc}")
+            pose = None
+        if pose is not None:
+            values = [float(value) for value in pose[:3]]
+            if np.isfinite(values).all():
+                return values, "dense world XYZ"
+
+        depth_m = self._depth_at_pixel(pixel)
+        if depth_m is None:
+            return None, "no valid depth under this pixel"
+        try:
+            pose = camera.pixel_to_robot(list(pixel), projection_depth_m=depth_m)
+        except Exception as exc:
+            return None, f"deprojection failed ({type(exc).__name__}: {exc})"
+        values = [float(value) for value in pose[:3]]
+        if not np.isfinite(values).all():
+            return None, "deprojection produced a non-finite point"
+        return values, f"single-pixel depth {depth_m:.3f} m"
+
+    def _manual_move_action(self, world_xyz, z_offset_m):
+        """Waypoint for a manual move, using the robot's own command geometry."""
+        robot_actions = self._robot_action_class()
+        builder = getattr(robot_actions, "low_level_go_world_point", None)
+        if callable(builder):
+            return builder(world_xyz, tcp_z_offset_m=z_offset_m)
+
+        # Robot profiles without the shared geometry (UR10, SO100) have no
+        # command-frame conversion, so the clicked point is commanded directly
+        # with the calibrated orientation.
+        init_pose = self.controller.robot_info["init_pose"]["pos_end_effector"]
+        return [
+            {
+                "pos_end_effector": [
+                    float(world_xyz[0]),
+                    float(world_xyz[1]),
+                    float(world_xyz[2]) + float(z_offset_m),
+                    *[float(value) for value in init_pose[3:]],
+                ]
+            }
+        ]
+
+    def _send_manual_action(self, action, description):
+        """Send one action outside the control loop and wait for its completion."""
+        clear_gate = getattr(self.camera_controller, "clear_action_send_gate", None)
+        if callable(clear_gate):
+            # Two identical manual commands in a row are a legitimate request
+            # (click the same point twice), not the duplicate resend the gate
+            # exists to suppress.
+            clear_gate()
+
+        try:
+            self.camera_controller.reset_end_action()
+            result = self.camera_controller.send_actions(action)
+        except Exception as exc:
+            self.camera_controller.reset_end_action()
+            return False, f"{type(exc).__name__}: {exc}"
+
+        if isinstance(result, dict) and result.get("ok") is False:
+            self.camera_controller.reset_end_action()
+            return False, str(result.get("error", "robot rejected the command"))
+
+        completed = self._wait_for_end_action(
+            self.camera_controller,
+            description,
+            timeout_s=MANUAL_MOVE_TIMEOUT_SECONDS,
+        )
+        return True, "completed" if completed else "sent (no completion signal)"
+
+    def _prepare_manual_observation(self):
+        """Refresh the pose and frame a click is interpreted against."""
+        if not self.simulation_mode and not self.robot_controller.refresh_robot_pose(
+            timeout_sec=1.0
+        ):
+            # The camera is eye-in-hand: without the current TCP pose every
+            # pixel would be projected from wherever the arm was last seen.
+            return "a fresh robot pose could not be obtained"
+        if not self._refresh_camera_frame_once():
+            return "no camera frame is available"
+        return None
+
+    def move_to_clicked_pixel(self, enabled, z_offset_m, evt: gr.SelectData):
+        """Send the TCP to the 3D point under a clicked RGB pixel."""
+        if not enabled:
+            return "Click-to-move is disabled. Tick the checkbox to arm it."
+
+        pixel = getattr(evt, "index", None)
+        if pixel is None or len(pixel) < 2:
+            return "No pixel coordinates in this click."
+
+        blocked = self._manual_control_blocked_reason()
+        if blocked:
+            return f"Click-to-move refused: {blocked}."
+
+        try:
+            offset_m = float(z_offset_m)
+        except (TypeError, ValueError):
+            offset_m = MANUAL_MOVE_DEFAULT_Z_OFFSET_M
+        if not math.isfinite(offset_m):
+            offset_m = MANUAL_MOVE_DEFAULT_Z_OFFSET_M
+
+        observation_error = self._prepare_manual_observation()
+        if observation_error:
+            return f"Click-to-move refused: {observation_error}."
+
+        world_xyz, source = self._world_point_at_pixel(pixel)
+        if world_xyz is None:
+            return f"No 3D point for pixel ({int(pixel[0])}, {int(pixel[1])}): {source}."
+
+        action = self._manual_move_action(world_xyz, offset_m)
+        command = action[0].get("pos_end_effector", [])
+        print(
+            f"[click-to-move] pixel=({int(pixel[0])}, {int(pixel[1])}) "
+            f"source={source} "
+            f"world={[round(value, 4) for value in world_xyz]} "
+            f"command={[round(float(value), 4) for value in command[:3]]}"
+        )
+        ok, status = self._send_manual_action(action, "Click-to-move")
+        prefix = "Moved" if ok else "Failed"
+        return (
+            f"{prefix} to pixel ({int(pixel[0])}, {int(pixel[1])})\n"
+            f"point: {[round(value, 4) for value in world_xyz]} m ({source})\n"
+            f"command: {[round(float(value), 4) for value in command[:3]]} m "
+            f"(Z offset {offset_m:+.3f} m)\n"
+            f"{status}"
+        )
+
+    def reset_to_home(self):
+        """Send the robot back to the init pose from the robot JSON."""
+        blocked = self._manual_control_blocked_reason()
+        if blocked:
+            return f"Home reset refused: {blocked}."
+
+        robot_actions = self._robot_action_class()
+        builder = getattr(robot_actions, "low_level_go_init", None)
+        action = builder() if callable(builder) else self._build_init_pose_action()
+        if not action:
+            return "Home reset refused: no init_pose in the robot configuration."
+
+        ok, status = self._send_manual_action(action, "Home reset")
+        pose = action[0].get("pos_end_effector", [])
+        prefix = "Home pose" if ok else "Home reset failed"
+        return (
+            f"{prefix}: {[round(float(value), 4) for value in pose[:3]]} m\n{status}"
+        )
 
     def process_llm_command(self, prompt):
         if self.rmbench_closed_loop:
@@ -1135,6 +1352,21 @@ class SVLR:
                     )
                     gr.Markdown("### 🤖 Robot Control")
                     reset_session_button = gr.Button("Reset Session")
+                    reset_home_button = gr.Button("Reset to Home Position 🏠")
+                    # Armed explicitly: a stray click on the live camera image
+                    # would otherwise move a real arm.
+                    click_to_move_enabled = gr.Checkbox(
+                        label="Enable click-to-move (click the camera image)",
+                        value=False,
+                    )
+                    click_to_move_z_offset = gr.Number(
+                        label="Click-to-move Z offset above the clicked point (m)",
+                        value=MANUAL_MOVE_DEFAULT_Z_OFFSET_M,
+                        step=0.01,
+                    )
+                    manual_move_status = gr.Textbox(
+                        label="Manual move", interactive=False, lines=4
+                    )
                     self.robot_state = gr.Textbox(
                         label="robot action state",
                         interactive=False,
@@ -1198,6 +1430,25 @@ class SVLR:
                 api_name="reset_session",
                 show_progress=True,
             )
+
+            reset_home_button.click(
+                fn=self.reset_to_home,
+                inputs=None,
+                outputs=[manual_move_status],
+                api_name="reset_to_home",
+                show_progress=True,
+            )
+
+            # Both RGB views are the full-resolution camera frame, so a click on
+            # either one carries the same pixel coordinates. The depth view is
+            # deliberately not clickable: it can have its own resolution.
+            for clickable_image in (video_display, perception_overlay_display):
+                clickable_image.select(
+                    fn=self.move_to_clicked_pixel,
+                    inputs=[click_to_move_enabled, click_to_move_z_offset],
+                    outputs=[manual_move_status],
+                    show_progress=True,
+                )
 
             # The visible Gradio button updates both text outputs and the image
             # component, so bbox/mask overlays appear immediately after VLM.

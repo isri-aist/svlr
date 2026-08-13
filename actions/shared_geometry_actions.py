@@ -565,6 +565,22 @@ class SharedGeometryActions(RobotActions):
             }
         ]
 
+    def low_level_go_world_point(self, world_xyz, tcp_z_offset_m=0.0):
+        """Move the TCP to an arbitrary observed world point.
+
+        Not part of any planned sequence: the Gradio UI uses it to send the arm
+        to a point the operator picked in the camera image. It goes through the
+        same command-frame conversion and reachable-range clamp as every planned
+        waypoint, so a manual move cannot command a pose the planner would have
+        refused.
+        """
+        target_pos = [
+            float(world_xyz[0]),
+            float(world_xyz[1]),
+            float(world_xyz[2]) + float(tcp_z_offset_m),
+        ]
+        return self._work_pose_action(self._command_xyz_for_tcp_target(target_pos))
+
     # ------------------------------------------------------------------
     # Low-level gripper-only actions.
     # These intentionally omit pos_end_effector, so the robot keeps its pose.
