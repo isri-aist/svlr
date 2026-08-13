@@ -5,13 +5,14 @@ what protects the arm here is not the planner: it is the idle guard, the shared
 command-frame conversion and the reachable-range clamp.
 """
 
+import sys
 import types
 
 import numpy as np
 import pytest
 
 from actions.PANDA_actions import PANDAActions
-from main import MANUAL_MOVE_DEFAULT_Z_OFFSET_M, SVLR
+from main import MANUAL_MOVE_DEFAULT_Z_OFFSET_M, SVLR, parser_args
 
 
 class _Transport:
@@ -66,8 +67,15 @@ def _panda_actions():
     return actions
 
 
-def _svlr(world_pose=None, deprojected=None, depth_image_m=None, simulation=True):
+def _svlr(
+    world_pose=None,
+    deprojected=None,
+    depth_image_m=None,
+    simulation=True,
+    manual_control_enabled=True,
+):
     instance = SVLR.__new__(SVLR)
+    instance.manual_control_enabled = manual_control_enabled
     instance.simulation_mode = simulation
     instance.perception_pipeline_is_running = False
     instance.robot_controller = _RobotController()
@@ -183,6 +191,33 @@ def test_manual_commands_are_refused_while_the_robot_is_working():
         assert instance.camera_controller.sent == []
         assert expected in click_status
         assert expected in home_status
+
+
+def test_manual_commands_are_refused_without_the_flag():
+    instance = _svlr(
+        world_pose=[0.45, 0.05, 0.10, 1.0, 0.0, 0.0, 0.0],
+        manual_control_enabled=False,
+    )
+
+    click_status = instance.move_to_clicked_pixel(True, 0.05, _Select([120, 90]))
+    home_status = instance.reset_to_home()
+
+    assert instance.camera_controller.sent == []
+    assert "--enable-manual-control" in click_status
+    assert "--enable-manual-control" in home_status
+
+
+def test_manual_control_flag_defaults_to_off(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["main.py", "--simulation"])
+    assert parser_args().enable_manual_control is False
+
+    monkeypatch.setenv("SVLR_ENABLE_MANUAL_CONTROL", "1")
+    assert parser_args().enable_manual_control is True
+
+    monkeypatch.setattr(
+        sys, "argv", ["main.py", "--simulation", "--no-enable-manual-control"]
+    )
+    assert parser_args().enable_manual_control is False
 
 
 def test_invalid_offset_falls_back_to_the_default():

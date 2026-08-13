@@ -64,6 +64,9 @@ class SVLR:
         self._depth_history = []
         self.session_episode_id = 0
         self.debug_rgbd_perception = bool(getattr(self.args, "debug_rgbd_perception", False))
+        self.manual_control_enabled = bool(
+            getattr(self.args, "enable_manual_control", False)
+        )
         self.rmbench_max_cycles = int(
             getattr(
                 self.args,
@@ -107,6 +110,14 @@ class SVLR:
             print(
                 "[action point] estimator: top band "
                 "(SVLR_DEPTH_HISTOGRAM_ACTION_POINT=0)"
+            )
+
+        # Manual control lets the operator command the arm outside the planner,
+        # so a run's log has to say whether that was even possible.
+        if self.manual_control_enabled:
+            print(
+                "[manual control] click-to-move and home reset enabled "
+                "(SVLR_ENABLE_MANUAL_CONTROL=1)"
             )
 
         if self.args.simulation:
@@ -316,6 +327,10 @@ class SVLR:
 
     def _manual_control_blocked_reason(self):
         """Why a manual command must not be sent right now, or None."""
+        if not self.manual_control_enabled:
+            # Checked here as well as in the layout so no code path can command
+            # the arm on a deployment that never asked for manual control.
+            return "manual control is disabled (--enable-manual-control)"
         if self.perception_pipeline_is_running:
             return "perception is running"
         if self.robot_controller.language_pipeline_has_run:
@@ -1352,21 +1367,26 @@ class SVLR:
                     )
                     gr.Markdown("### 🤖 Robot Control")
                     reset_session_button = gr.Button("Reset Session")
-                    reset_home_button = gr.Button("Reset to Home Position 🏠")
-                    # Armed explicitly: a stray click on the live camera image
-                    # would otherwise move a real arm.
-                    click_to_move_enabled = gr.Checkbox(
-                        label="Enable click-to-move (click the camera image)",
-                        value=False,
-                    )
-                    click_to_move_z_offset = gr.Number(
-                        label="Click-to-move Z offset above the clicked point (m)",
-                        value=MANUAL_MOVE_DEFAULT_Z_OFFSET_M,
-                        step=0.01,
-                    )
-                    manual_move_status = gr.Textbox(
-                        label="Manual move", interactive=False, lines=4
-                    )
+                    reset_home_button = None
+                    click_to_move_enabled = None
+                    click_to_move_z_offset = None
+                    manual_move_status = None
+                    if self.manual_control_enabled:
+                        reset_home_button = gr.Button("Reset to Home Position 🏠")
+                        # Armed explicitly: a stray click on the live camera
+                        # image would otherwise move a real arm.
+                        click_to_move_enabled = gr.Checkbox(
+                            label="Enable click-to-move (click the camera image)",
+                            value=False,
+                        )
+                        click_to_move_z_offset = gr.Number(
+                            label="Click-to-move Z offset above the clicked point (m)",
+                            value=MANUAL_MOVE_DEFAULT_Z_OFFSET_M,
+                            step=0.01,
+                        )
+                        manual_move_status = gr.Textbox(
+                            label="Manual move", interactive=False, lines=4
+                        )
                     self.robot_state = gr.Textbox(
                         label="robot action state",
                         interactive=False,
@@ -1431,24 +1451,26 @@ class SVLR:
                 show_progress=True,
             )
 
-            reset_home_button.click(
-                fn=self.reset_to_home,
-                inputs=None,
-                outputs=[manual_move_status],
-                api_name="reset_to_home",
-                show_progress=True,
-            )
-
-            # Both RGB views are the full-resolution camera frame, so a click on
-            # either one carries the same pixel coordinates. The depth view is
-            # deliberately not clickable: it can have its own resolution.
-            for clickable_image in (video_display, perception_overlay_display):
-                clickable_image.select(
-                    fn=self.move_to_clicked_pixel,
-                    inputs=[click_to_move_enabled, click_to_move_z_offset],
+            if self.manual_control_enabled:
+                reset_home_button.click(
+                    fn=self.reset_to_home,
+                    inputs=None,
                     outputs=[manual_move_status],
+                    api_name="reset_to_home",
                     show_progress=True,
                 )
+
+                # Both RGB views are the full-resolution camera frame, so a
+                # click on either one carries the same pixel coordinates. The
+                # depth view is deliberately not clickable: it can have its own
+                # resolution.
+                for clickable_image in (video_display, perception_overlay_display):
+                    clickable_image.select(
+                        fn=self.move_to_clicked_pixel,
+                        inputs=[click_to_move_enabled, click_to_move_z_offset],
+                        outputs=[manual_move_status],
+                        show_progress=True,
+                    )
 
             # The visible Gradio button updates both text outputs and the image
             # component, so bbox/mask overlays appear immediately after VLM.
@@ -1845,6 +1867,18 @@ def parser_args():
         "--disable-startup-init-pose",
         action="store_true",
         help="Disable sending the configured robot init_pose when SVLR starts.",
+    )
+    parser.add_argument(
+        "--enable-manual-control",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_ENABLE_MANUAL_CONTROL", False),
+        help=(
+            "Add the operator controls to the Gradio interface: click an RGB "
+            "camera image to send the TCP to the 3D point under that pixel, and "
+            "a button that returns the robot to its configured init_pose. Off "
+            "by default so an unattended or benchmark run cannot be moved by a "
+            "stray click; SVLR_ENABLE_MANUAL_CONTROL=1 also enables it."
+        ),
     )
     parser.add_argument(
         "--debug-rgbd-perception",
