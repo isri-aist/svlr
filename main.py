@@ -103,8 +103,8 @@ class SVLR:
         # band is found; that fallback warns separately.
         if getattr(self.args, "depth_histogram_action_point", False):
             print(
-                "[action point] estimator: depth histogram "
-                "(SVLR_DEPTH_HISTOGRAM_ACTION_POINT=1)"
+                "[action point] estimator: depth histogram (default; "
+                "--no-depth-histogram-action-point for top band)"
             )
         else:
             print(
@@ -1893,16 +1893,18 @@ def parser_args():
     )
     parser.add_argument(
         "--depth-histogram-action-point",
-        action="store_true",
-        default=os.environ.get("SVLR_DEPTH_HISTOGRAM_ACTION_POINT", "").lower()
-        in {"1", "true", "yes"},
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_DEPTH_HISTOGRAM_ACTION_POINT", True),
         help=(
             "Take the lateral action point from the depth histogram of the mask "
             "-- the bin nearest the depth at the detection box centre -- instead "
-            "of the top-surface centre. Measurably better on a near top-down "
-            "wrist camera; the band is perpendicular to the optical axis, so it "
-            "slides along the line of sight on an oblique view. Compare the two "
-            "on saved captures with scripts/replay_pose_capture.py --overlays."
+            "of the top-surface centre. On by default: measurably better on a "
+            "near top-down wrist camera. The band is perpendicular to the "
+            "optical axis, so it slides along the line of sight on an oblique "
+            "view; use --no-depth-histogram-action-point (or "
+            "SVLR_DEPTH_HISTOGRAM_ACTION_POINT=0) for the top-surface centre "
+            "there. Compare the two on saved captures with "
+            "scripts/replay_pose_capture.py --overlays."
         ),
     )
     parser.add_argument(
