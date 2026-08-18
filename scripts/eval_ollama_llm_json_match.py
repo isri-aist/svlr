@@ -2,8 +2,18 @@
 """Evaluate Ollama models against extracted llm_input/llm_output prompt pairs.
 
 This script reads llm_input_###.txt and llm_output_###.txt pairs, runs each input
-through each requested Ollama model, parses JSON from model output, and compares
-the parsed JSON to the expected parsed JSON from llm_output.
+through each requested Ollama model, and compares the answer to the expected
+llm_output.
+
+How the two answers are compared is set by --match-mode. The default,
+"deployment", sends both of them through the same path the robot takes -- the
+resolver in src/action.py, on the scene reconstructed from the llm_input prompt
+-- and compares the plans that come out, because that is what decides whether
+the robot does the right thing. See scripts/llm_deployment_match.py.
+
+A case whose answer is already on disk is scored again from that file instead of
+being generated a second time, so changing how answers are scored costs no model
+time. Pass --regenerate to force fresh generation.
 """
 
 from __future__ import annotations
@@ -21,21 +31,87 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+# The repo root has to be importable for "deployment" mode, which runs the real
+# src/action.py resolver. Inserted here so the script keeps working when it is
+# launched as "python scripts/eval_ollama_llm_json_match.py".
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.llm_sentence_match import build_vocabulary, plans_match
+
+# Imported lazily inside main(): "deployment" mode pulls in torch and the
+# sentence-similarity model through src/action.py, which the lighter
+# "sentence"/"exact" modes must not require.
+DeploymentReplay = None
+compare_answers = None
+
+
+def load_deployment_matcher() -> None:
+    """Import the deployment replay path, used by --match-mode deployment."""
+
+    global DeploymentReplay, compare_answers
+    if DeploymentReplay is not None:
+        return
+    try:
+        from scripts.llm_deployment_match import (
+            DeploymentReplay as _DeploymentReplay,
+            compare_answers as _compare_answers,
+        )
+    except ImportError as exc:
+        # Replaying the real resolver needs the project environment (torch,
+        # opencv, sentence-transformers). Say so instead of surfacing a bare
+        # ModuleNotFoundError from somewhere deep in src/.
+        raise SystemExit(
+            f"--match-mode deployment needs the project environment: {exc}\n"
+            "Run it with the pixi environment's interpreter, for example\n"
+            "  .pixi/envs/default/bin/python scripts/eval_ollama_llm_json_match.py ...\n"
+            "  PYTHON=.pixi/envs/default/bin/python ./scripts/eval_ollama_llm_json_match_all.sh ...\n"
+            "or pick a comparison that needs nothing extra: "
+            "--match-mode sentence (or exact)."
+        ) from exc
+
+    DeploymentReplay = _DeploymentReplay
+    compare_answers = _compare_answers
+
+
+# Mirrors LLM._action_json_schema() in src/llm.py. Duplicated rather than
+# imported because src/llm.py pulls in langchain and dotenv at module level and
+# this script is deliberately stdlib-only; keep the two in step.
+#
+# This has to be the schema and not plain format="json": "json" only requires a
+# valid JSON value, which a single {"action": ..., "parameters": [...]} object
+# satisfies, so the model stops after one action. Pinning type=array is what
+# makes it emit the whole plan.
+ACTION_ARRAY_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string"},
+            "parameters": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["action", "parameters"],
+        "additionalProperties": False,
+    },
+}
+
 
 DEFAULT_MODELS = [
     # Small (~4-7B)
     "qwen3.5:4b",
     "deepseek-r1:7b",
-    "gemma3:4b",
+    "gemma4:e4b",
     # Medium (~9-14B)
     "qwen3.5:9b",
     "deepseek-r1:14b",
-    "gemma3:12b",
+    "gemma4:12b",
     # Large (~26-32B)
     "qwen3.5:27b",
     "deepseek-r1:32b",
-    "gemma3:27b",
+    "gemma4:26b",
     "qwen3.6:27b",
+    "qwen3.8:27b",
 ]
 
 
@@ -51,12 +127,20 @@ class EvalResult:
     model: str
     case_id: str
     status: str
+    match: str
     error: str | None
     elapsed_sec: float
     actual_raw_path: Path | None
     actual_json_path: Path | None
     expected_json_path: Path
     diff_path: Path | None
+    deployment_path: Path | None = None
+    # "ollama" when this run generated the answer, "reused" when it was scored
+    # from an answer an earlier run had already written.
+    source: str = "ollama"
+    done_reason: str = ""
+    prompt_tokens: int = 0
+    gen_tokens: int = 0
 
 
 def parse_args() -> argparse.Namespace:
@@ -139,6 +223,71 @@ def parse_args() -> argparse.Namespace:
     )
     parser.set_defaults(thinking=False)
     parser.add_argument(
+        "--summary-path",
+        default="",
+        help=(
+            "Where to write the summary TSV. Defaults to <output-dir>/summary.tsv. "
+            "Lets a caller that invokes this script once per (model, task) keep "
+            "each run's summary instead of overwriting the previous one."
+        ),
+    )
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="Print the resolved model list, one per line, and exit.",
+    )
+    parser.add_argument(
+        "--response-format",
+        choices=["schema", "json", "none"],
+        default="schema",
+        help=(
+            "Ollama structured-output mode. 'schema' (default) sends the same "
+            "action-array JSON schema SVLR uses in production, which is what "
+            "makes a model emit the full action list; 'json' sends the loose "
+            "format=json, under which a single action object is already a valid "
+            "answer; 'none' sends no format constraint. Ignored with --thinking, "
+            "since Ollama cannot combine a grammar with reasoning."
+        ),
+    )
+    parser.add_argument(
+        "--match-mode",
+        choices=["deployment", "sentence", "exact"],
+        default="deployment",
+        help=(
+            "How an answer is compared to the expected llm_output. "
+            "'deployment' (default) replays both through the real "
+            "src/action.py resolver on the scene rebuilt from the prompt and "
+            "compares the resolved robot plans, which is what deployment "
+            "executes; 'sentence' compares the answer JSON but accepts "
+            "different wording for the same object (action_alias, spelled-out "
+            "counts, plurals); 'exact' requires byte-identical JSON."
+        ),
+    )
+    reuse_group = parser.add_mutually_exclusive_group()
+    reuse_group.add_argument(
+        "--reuse-existing",
+        dest="reuse_existing",
+        action="store_true",
+        help=(
+            "Score a case from the actual_raw.txt an earlier run wrote instead "
+            "of asking the model again (default). Lets a whole evaluation be "
+            "re-scored under a different --match-mode without touching Ollama."
+        ),
+    )
+    reuse_group.add_argument(
+        "--regenerate",
+        dest="reuse_existing",
+        action="store_false",
+        help="Ask the model again even when an answer is already on disk.",
+    )
+    parser.set_defaults(reuse_existing=True)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Evaluate at most this many cases (0 = no limit).",
+    )
+    parser.add_argument(
         "--manifest",
         default="",
         help=(
@@ -195,15 +344,34 @@ def parse_json_from_text(text: str) -> Any:
     raise ValueError("No parseable JSON object/array found in text.")
 
 
+# Current layout is ep###_llm_input_##.txt; bare llm_input_###.txt is the older
+# flat naming and is still accepted.
+LLM_INPUT_RE = re.compile(r"^(?:ep(\d+)_)?llm_input_(\d+)\.txt$")
+
+
+def make_case_id(episode: int, seq: int) -> str:
+    return f"{seq:03d}" if episode < 0 else f"ep{episode:03d}_{seq:02d}"
+
+
 def discover_pairs_from_glob(input_dir: Path) -> list[CasePair]:
-    pairs: list[CasePair] = []
-    for input_file in sorted(glob.glob(str(input_dir / "llm_input_*.txt"))):
+    found: list[tuple[int, int, Path, Path]] = []
+    for input_file in glob.glob(str(input_dir / "*llm_input_*.txt")):
         input_path = Path(input_file)
-        case_id = input_path.stem.replace("llm_input_", "")
-        expected_path = input_dir / f"llm_output_{case_id}.txt"
+        match = LLM_INPUT_RE.match(input_path.name)
+        if not match:
+            continue
+        episode = int(match.group(1)) if match.group(1) is not None else -1
+        seq = int(match.group(2))
+        expected_path = input_path.with_name(
+            input_path.name.replace("llm_input_", "llm_output_", 1)
+        )
         if expected_path.exists():
-            pairs.append(CasePair(case_id=case_id, input_path=input_path, expected_path=expected_path))
-    return pairs
+            found.append((episode, seq, input_path, expected_path))
+
+    return [
+        CasePair(case_id=make_case_id(episode, seq), input_path=ip, expected_path=ep)
+        for episode, seq, ip, ep in sorted(found)
+    ]
 
 
 def discover_pairs_from_manifest(manifest_path: Path, input_dir: Path) -> list[CasePair]:
@@ -213,11 +381,44 @@ def discover_pairs_from_manifest(manifest_path: Path, input_dir: Path) -> list[C
 
     header = lines[0].split("\t")
     col_idx = {name: i for i, name in enumerate(header)}
+
+    if {"kind", "seq", "file"}.issubset(col_idx):
+        # Current manifest: one row per block, keyed by episode + sequence.
+        by_kind: dict[str, dict[tuple[int, int], Path]] = {"llm_input": {}, "llm_output": {}}
+        for row in lines[1:]:
+            if not row.strip():
+                continue
+            cols = row.split("\t")
+            kind = cols[col_idx["kind"]].strip()
+            if kind not in by_kind:
+                continue
+            raw_ep = cols[col_idx["eval_episode_id"]].strip() if "eval_episode_id" in col_idx else ""
+            key = (int(raw_ep) if raw_ep else -1, int(cols[col_idx["seq"]].strip()))
+            by_kind[kind][key] = input_dir / cols[col_idx["file"]].strip()
+
+        pairs: list[CasePair] = []
+        for key in sorted(by_kind["llm_input"]):
+            input_path = by_kind["llm_input"][key]
+            expected_path = by_kind["llm_output"].get(key)
+            if expected_path is None or not input_path.exists() or not expected_path.exists():
+                continue
+            pairs.append(
+                CasePair(
+                    case_id=make_case_id(*key),
+                    input_path=input_path,
+                    expected_path=expected_path,
+                )
+            )
+        return pairs
+
     required = {"index", "llm_input", "llm_output"}
     if not required.issubset(col_idx):
-        raise ValueError(f"Manifest missing required columns {sorted(required)}: {manifest_path}")
+        raise ValueError(
+            f"Manifest has neither the current (kind/seq/file) nor the legacy "
+            f"{sorted(required)} columns: {manifest_path}"
+        )
 
-    pairs: list[CasePair] = []
+    pairs = []
     for row in lines[1:]:
         if not row.strip():
             continue
@@ -241,7 +442,8 @@ def call_ollama_chat(
     num_ctx: int,
     num_predict: int,
     thinking: bool,
-) -> str:
+    response_format: str = "schema",
+) -> tuple[str, dict]:
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -253,9 +455,14 @@ def call_ollama_chat(
             "num_predict": num_predict,
         },
     }
-    # Structured output and reasoning are usually mutually exclusive in Ollama.
-    if not thinking:
-        payload["format"] = "json"
+    # Ollama applies the schema grammar from the first token, so a thinking model
+    # can never open its reasoning channel. Structured output and reasoning are
+    # mutually exclusive: constrain the output only when think=False, matching
+    # what src/llm.py does in production.
+    if not thinking and response_format != "none":
+        payload["format"] = (
+            ACTION_ARRAY_SCHEMA if response_format == "schema" else "json"
+        )
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         endpoint,
@@ -271,7 +478,87 @@ def call_ollama_chat(
     content = message.get("content")
     if not isinstance(content, str):
         raise ValueError(f"Ollama response missing message.content string: {body[:500]}")
-    return content
+    # done_reason == "length" means generation hit num_predict, so the answer --
+    # or, for a reasoning model, the reasoning that precedes it -- was cut off
+    # mid-stream. Without this the truncation is invisible and shows up only as
+    # an unexplained parse failure.
+    meta = {
+        "done_reason": parsed.get("done_reason") or "",
+        "prompt_tokens": parsed.get("prompt_eval_count") or 0,
+        "gen_tokens": parsed.get("eval_count") or 0,
+        "thinking": message.get("thinking") or "",
+    }
+    return content, meta
+
+
+# Written next to every generated answer so a later re-score keeps the numbers
+# that only the generating call could know: how long it took, how many tokens it
+# used, and whether it was cut off at num_predict.
+GENERATION_META_FILE = "meta.json"
+
+EMPTY_META = {"done_reason": "", "prompt_tokens": 0, "gen_tokens": 0, "thinking": ""}
+
+
+def write_generation_meta(case_dir: Path, meta: dict, elapsed_sec: float) -> None:
+    write_text(
+        case_dir / GENERATION_META_FILE,
+        json.dumps(
+            {
+                "done_reason": meta.get("done_reason", ""),
+                "prompt_tokens": meta.get("prompt_tokens", 0),
+                "gen_tokens": meta.get("gen_tokens", 0),
+                "elapsed_sec": round(float(elapsed_sec), 3),
+            },
+            indent=2,
+        )
+        + "\n",
+    )
+
+
+def load_existing_answer(case_dir: Path) -> tuple[str, dict, float] | None:
+    """The answer an earlier run wrote for this case, or None.
+
+    Results produced before meta.json existed are still reusable; their token
+    counts and generation time simply come back as zero, which the summary's
+    "source" column makes visible.
+    """
+
+    raw_path = case_dir / "actual_raw.txt"
+    if not raw_path.exists():
+        return None
+    try:
+        actual_raw = read_text(raw_path)
+    except OSError:
+        return None
+    if not actual_raw.strip():
+        return None
+
+    meta = dict(EMPTY_META)
+    elapsed = 0.0
+    meta_path = case_dir / GENERATION_META_FILE
+    if meta_path.exists():
+        try:
+            stored = json.loads(read_text(meta_path))
+        except (OSError, json.JSONDecodeError):
+            stored = {}
+        if isinstance(stored, dict):
+            meta["done_reason"] = str(stored.get("done_reason") or "")
+            meta["prompt_tokens"] = int(stored.get("prompt_tokens") or 0)
+            meta["gen_tokens"] = int(stored.get("gen_tokens") or 0)
+            elapsed = float(stored.get("elapsed_sec") or 0.0)
+
+    thinking_path = case_dir / "thinking.txt"
+    if thinking_path.exists():
+        try:
+            meta["thinking"] = read_text(thinking_path)
+        except OSError:
+            pass
+    return actual_raw, meta, elapsed
+
+
+def case_directory(output_dir: Path, model: str, case_id: str) -> Path:
+    model_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", model)
+    return output_dir / model_slug / f"case_{case_id}"
 
 
 def default_pull_endpoint(chat_endpoint: str) -> str:
@@ -301,21 +588,76 @@ def pull_ollama_model(endpoint: str, model: str, timeout: float) -> None:
         raise ValueError(f"Ollama pull error for model {model}: {parsed['error']}")
 
 
-def summarize(results: Iterable[EvalResult]) -> tuple[int, int, int]:
+@dataclass
+class Comparison:
+    """How one answer scored against its expected llm_output."""
+
+    # "exact", "sentence", "deployment", or "" when the answer does not match.
+    kind: str
+    reason: str = ""
+    # Written next to the case when the deployment replay ran, so both resolved
+    # plans and the resolver log can be inspected afterwards.
+    report: str = ""
+
+
+def compare_answers_by_mode(
+    mode: str,
+    *,
+    actual_json: Any,
+    expected_json: Any,
+    prompt_text: str,
+    expected_text: str,
+    actual_text: str,
+    replay,
+) -> Comparison:
+    """Compare one answer to its expectation under the requested match mode."""
+
+    if actual_json == expected_json:
+        return Comparison("exact", "identical JSON")
+    if mode == "exact":
+        return Comparison("", "JSON differs")
+
+    if mode == "sentence":
+        vocabulary = build_vocabulary(prompt_text)
+        if plans_match(actual_json, expected_json, vocabulary):
+            return Comparison("sentence", "same objects, different wording")
+        return Comparison("", "different plan")
+
+    # Deployment mode: both answers go through the real resolver. A failure to
+    # rebuild the scene is raised, not swallowed -- silently falling back to a
+    # weaker comparison would misreport what was measured.
+    comparison = compare_answers(prompt_text, expected_text, actual_text, replay)
+    return Comparison(
+        "deployment" if comparison.matched else "",
+        comparison.reason,
+        comparison.report(),
+    )
+
+
+def summarize(results: Iterable[EvalResult]) -> tuple[int, int, int, int]:
     total = 0
     passed = 0
     failed = 0
+    resolved = 0
     for r in results:
         total += 1
         if r.status == "PASS":
             passed += 1
+            # Passed on the resolved plan rather than on the answer text.
+            if r.match in ("sentence", "deployment"):
+                resolved += 1
         else:
             failed += 1
-    return total, passed, failed
+    return total, passed, failed, resolved
 
 
 def main() -> int:
     args = parse_args()
+
+    if args.list_models:
+        for model in args.models:
+            print(model)
+        return 0
 
     input_dir = Path(args.input_dir).resolve()
     output_dir = Path(args.output_dir).resolve()
@@ -337,10 +679,16 @@ def main() -> int:
     if not pairs:
         print(
             f"No llm_input/llm_output pairs found in {input_dir}. "
-            "Expected files named llm_input_###.txt and llm_output_###.txt.",
+            "Expected files named ep###_llm_input_##.txt and ep###_llm_output_##.txt.",
             file=sys.stderr,
         )
         return 2
+
+    if args.limit < 0:
+        print("--limit must be >= 0.", file=sys.stderr)
+        return 2
+    if args.limit:
+        pairs = pairs[: args.limit]
 
     if args.num_ctx <= 0:
         print("--num-ctx must be a positive integer.", file=sys.stderr)
@@ -349,11 +697,32 @@ def main() -> int:
         print("--num-predict must be -1 (unlimited) or a positive integer.", file=sys.stderr)
         return 2
 
+    replay = None
+    if args.match_mode == "deployment":
+        # Fail before any model is pulled if the deployment path is unavailable.
+        load_deployment_matcher()
+        replay = DeploymentReplay()
+
     pull_endpoint = args.pull_endpoint or default_pull_endpoint(args.endpoint)
 
-    if not args.skip_pull:
+    # A model whose every answer is already on disk is never called, so pulling
+    # it would download gigabytes for nothing.
+    def needs_generation(model: str) -> bool:
+        if not args.reuse_existing:
+            return True
+        return any(
+            load_existing_answer(case_directory(output_dir, model, pair.case_id)) is None
+            for pair in pairs
+        )
+
+    models_to_pull = [model for model in args.models if needs_generation(model)]
+    if args.reuse_existing and len(models_to_pull) < len(args.models):
+        skipped = len(args.models) - len(models_to_pull)
+        print(f"Reusing answers already on disk for {skipped} of {len(args.models)} model(s).")
+
+    if not args.skip_pull and models_to_pull:
         print("Pulling models before evaluation...")
-        for model in args.models:
+        for model in models_to_pull:
             print(f"  pulling: {model}")
             try:
                 pull_ollama_model(
@@ -366,7 +735,8 @@ def main() -> int:
                 return 2
 
     summary_rows = [
-        "model\tcase_id\tstatus\telapsed_sec\terror\tactual_raw\tactual_json\texpected_json\tdiff"
+        "model\tcase_id\tstatus\tmatch\tsource\telapsed_sec\tdone_reason\tprompt_tokens"
+        "\tgen_tokens\terror\tactual_raw\tactual_json\texpected_json\tdiff\tdeployment"
     ]
     results: list[EvalResult] = []
 
@@ -385,9 +755,15 @@ def main() -> int:
             actual_raw_path = case_dir / "actual_raw.txt"
             actual_json_path = case_dir / "actual.json"
             diff_path = case_dir / "diff.txt"
+            thinking_path = case_dir / "thinking.txt"
+            deployment_path = case_dir / "deployment.txt"
 
             error_msg: str | None = None
             status = "FAIL"
+            match_kind = ""
+            meta = dict(EMPTY_META)
+            source = "ollama"
+            reused_elapsed = 0.0
             start = time.time()
 
             try:
@@ -397,27 +773,72 @@ def main() -> int:
                 expected_json = parse_json_from_text(expected_text)
                 write_text(expected_json_path, canonical_json(expected_json) + "\n")
 
-                actual_raw = call_ollama_chat(
-                    endpoint=args.endpoint,
-                    model=model,
-                    prompt=prompt_text,
-                    timeout=args.timeout,
-                    temperature=args.temperature,
-                    num_ctx=args.num_ctx,
-                    num_predict=args.num_predict,
-                    thinking=args.thinking,
+                existing = (
+                    load_existing_answer(case_dir) if args.reuse_existing else None
                 )
-                write_text(actual_raw_path, actual_raw)
+                if existing is not None:
+                    actual_raw, meta, reused_elapsed = existing
+                    source = "reused"
+                else:
+                    actual_raw, meta = call_ollama_chat(
+                        endpoint=args.endpoint,
+                        model=model,
+                        prompt=prompt_text,
+                        timeout=args.timeout,
+                        temperature=args.temperature,
+                        num_ctx=args.num_ctx,
+                        num_predict=args.num_predict,
+                        thinking=args.thinking,
+                        response_format=args.response_format,
+                    )
+                    write_text(actual_raw_path, actual_raw)
+                    # A reasoning model puts everything interesting here, and it
+                    # is the only place a truncated run can be diagnosed later.
+                    if meta["thinking"]:
+                        write_text(thinking_path, meta["thinking"])
+                    write_generation_meta(case_dir, meta, time.time() - start)
+
+                if meta["done_reason"] == "length":
+                    raise ValueError(
+                        f"generation hit num_predict={args.num_predict} "
+                        f"(done_reason=length, prompt={meta['prompt_tokens']} tok, "
+                        f"generated={meta['gen_tokens']} tok, "
+                        f"thinking={len(meta['thinking'])} chars): "
+                        "raise --num-predict (and --num-ctx to cover it)"
+                    )
+                if not actual_raw.strip():
+                    raise ValueError(
+                        f"model returned empty content "
+                        f"(done_reason={meta['done_reason']}, "
+                        f"thinking={len(meta['thinking'])} chars)"
+                    )
 
                 actual_json = parse_json_from_text(actual_raw)
                 write_text(actual_json_path, canonical_json(actual_json) + "\n")
 
-                if actual_json == expected_json:
+                comparison = compare_answers_by_mode(
+                    args.match_mode,
+                    actual_json=actual_json,
+                    expected_json=expected_json,
+                    prompt_text=prompt_text,
+                    expected_text=expected_text,
+                    actual_text=actual_raw,
+                    replay=replay,
+                )
+                match_kind = comparison.kind
+                if comparison.report:
+                    write_text(deployment_path, comparison.report)
+                elif deployment_path.exists():
+                    deployment_path.unlink()
+
+                if match_kind == "exact":
                     status = "PASS"
                     if diff_path.exists():
                         diff_path.unlink()
                 else:
-                    status = "FAIL"
+                    # A non-exact pass still keeps its diff: it is the only
+                    # record of how the wording differed.
+                    status = "PASS" if match_kind else "FAIL"
                     diff_lines = difflib.unified_diff(
                         canonical_json(expected_json).splitlines(),
                         canonical_json(actual_json).splitlines(),
@@ -430,17 +851,25 @@ def main() -> int:
                 error_msg = str(exc)
                 status = "ERROR"
 
-            elapsed = time.time() - start
+            # For a reused answer the interesting duration is the one the
+            # generating run measured, not how long re-scoring took.
+            elapsed = reused_elapsed if source == "reused" else time.time() - start
             result = EvalResult(
                 model=model,
                 case_id=pair.case_id,
                 status=status,
+                match=match_kind,
                 error=error_msg,
                 elapsed_sec=elapsed,
                 actual_raw_path=actual_raw_path if actual_raw_path.exists() else None,
                 actual_json_path=actual_json_path if actual_json_path.exists() else None,
                 expected_json_path=expected_json_path,
                 diff_path=diff_path if diff_path.exists() else None,
+                deployment_path=deployment_path if deployment_path.exists() else None,
+                source=source,
+                done_reason=meta["done_reason"],
+                prompt_tokens=meta["prompt_tokens"],
+                gen_tokens=meta["gen_tokens"],
             )
             results.append(result)
 
@@ -450,31 +879,49 @@ def main() -> int:
                         result.model,
                         result.case_id,
                         result.status,
+                        result.match,
+                        result.source,
                         f"{result.elapsed_sec:.3f}",
+                        result.done_reason,
+                        str(result.prompt_tokens),
+                        str(result.gen_tokens),
                         (result.error or "").replace("\t", " ").replace("\n", " "),
                         str(result.actual_raw_path or ""),
                         str(result.actual_json_path or ""),
                         str(result.expected_json_path),
                         str(result.diff_path or ""),
+                        str(result.deployment_path or ""),
                     ]
                 )
             )
 
+            budget = ""
+            if result.gen_tokens:
+                budget = (f" [{result.prompt_tokens}+{result.gen_tokens} tok"
+                          f"/{args.num_ctx} ctx, {result.done_reason}]")
+            timing = "reused" if result.source == "reused" else f"{elapsed:.2f}s"
             if result.status == "PASS":
-                print(f"  case {pair.case_id}: PASS ({elapsed:.2f}s)")
+                note = f" ({result.match} match)" if result.match != "exact" else ""
+                print(f"  case {pair.case_id}: PASS{note} ({timing}){budget}")
             else:
-                print(f"  case {pair.case_id}: {result.status} ({elapsed:.2f}s)")
+                print(f"  case {pair.case_id}: {result.status} ({timing}){budget}")
                 if result.error:
                     print(f"    error: {result.error}")
 
-    summary_path = output_dir / "summary.tsv"
+    summary_path = Path(args.summary_path).resolve() if args.summary_path else output_dir / "summary.tsv"
     write_text(summary_path, "\n".join(summary_rows) + "\n")
 
-    total, passed, failed = summarize(results)
+    total, passed, failed, resolved = summarize(results)
     print("\nEvaluation complete")
     print(f"  total:  {total}")
-    print(f"  pass:   {passed}")
+    print(
+        f"  pass:   {passed} ({passed - resolved} exact JSON, "
+        f"{resolved} matched by {args.match_mode})"
+    )
     print(f"  fail:   {failed}")
+    reused = sum(1 for result in results if result.source == "reused")
+    if reused:
+        print(f"  reused: {reused} answer(s) scored from disk, {total - reused} generated")
     print(f"  report: {summary_path}")
 
     return 0 if failed == 0 else 1
