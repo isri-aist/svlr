@@ -634,6 +634,24 @@ def compare_answers_by_mode(
     )
 
 
+def diff_destination(
+    match_kind: str,
+    diff_path: Path,
+    wording_diff_path: Path,
+) -> Path | None:
+    """Where this verdict's JSON diff belongs, or None when it has nothing to say.
+
+    The file name has to agree with the verdict: a diff.txt sitting in a case
+    directory reads as "this answer failed", so an answer that passed on the
+    resolved plan gets wording_diff.txt instead, and an identical answer gets
+    no diff at all.
+    """
+
+    if match_kind == "exact":
+        return None
+    return wording_diff_path if match_kind else diff_path
+
+
 def summarize(results: Iterable[EvalResult]) -> tuple[int, int, int, int]:
     total = 0
     passed = 0
@@ -754,7 +772,11 @@ def main() -> int:
             expected_json_path = case_dir / "expected.json"
             actual_raw_path = case_dir / "actual_raw.txt"
             actual_json_path = case_dir / "actual.json"
+            # diff.txt only ever exists for an answer that failed. One that
+            # passed on the resolved plan while its JSON text differed gets
+            # wording_diff.txt, so the file name never contradicts the verdict.
             diff_path = case_dir / "diff.txt"
+            wording_diff_path = case_dir / "wording_diff.txt"
             thinking_path = case_dir / "thinking.txt"
             deployment_path = case_dir / "deployment.txt"
 
@@ -831,14 +853,18 @@ def main() -> int:
                 elif deployment_path.exists():
                     deployment_path.unlink()
 
-                if match_kind == "exact":
-                    status = "PASS"
-                    if diff_path.exists():
-                        diff_path.unlink()
-                else:
-                    # A non-exact pass still keeps its diff: it is the only
-                    # record of how the wording differed.
-                    status = "PASS" if match_kind else "FAIL"
+                status = "PASS" if match_kind else "FAIL"
+                written_diff_path = diff_destination(
+                    match_kind, diff_path, wording_diff_path
+                )
+
+                # Clear whatever an earlier run left, so a re-score never leaves
+                # a file behind that disagrees with this run's verdict.
+                for stale_path in (diff_path, wording_diff_path):
+                    if stale_path is not written_diff_path and stale_path.exists():
+                        stale_path.unlink()
+
+                if written_diff_path is not None:
                     diff_lines = difflib.unified_diff(
                         canonical_json(expected_json).splitlines(),
                         canonical_json(actual_json).splitlines(),
@@ -846,7 +872,7 @@ def main() -> int:
                         tofile="actual",
                         lineterm="",
                     )
-                    write_text(diff_path, "\n".join(diff_lines) + "\n")
+                    write_text(written_diff_path, "\n".join(diff_lines) + "\n")
             except (OSError, ValueError, urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as exc:
                 error_msg = str(exc)
                 status = "ERROR"
@@ -864,7 +890,10 @@ def main() -> int:
                 actual_raw_path=actual_raw_path if actual_raw_path.exists() else None,
                 actual_json_path=actual_json_path if actual_json_path.exists() else None,
                 expected_json_path=expected_json_path,
-                diff_path=diff_path if diff_path.exists() else None,
+                diff_path=next(
+                    (path for path in (diff_path, wording_diff_path) if path.exists()),
+                    None,
+                ),
                 deployment_path=deployment_path if deployment_path.exists() else None,
                 source=source,
                 done_reason=meta["done_reason"],
