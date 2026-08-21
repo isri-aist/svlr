@@ -15,6 +15,12 @@ setup-svlr = "bash scripts/setup_svlr.sh"
 setup-rmbench = "cd benchmark/RMBENCH && pixi run -e svlr setup"
 
 test = "python -m pytest"
+# Coverage is recorded from real benchmark runs only
+# (SVLR_COVERAGE=1 ./run_svlr_and_rmbench.sh <task>), never from the test suite:
+# code that only pytest reaches must still show up as unused. See COVERAGE.md.
+# Combine every .coverage_data/ file and write coverage_reports/{html,dead_code.md}.
+coverage-report = "python scripts/coverage_report.py"
+coverage-erase = "python -m coverage erase --rcfile=.coveragerc"
 
 run-svlr = "bash run_svlr_latest.sh"
 run-svlr-panda = "bash run_svlr_panda.sh"
@@ -55,6 +61,7 @@ pydantic = "*"
 pyyaml = "*"
 huggingface_hub = "*"
 pytest = "*"
+coverage = ">=7.15.4,<8"
 
 [pypi-options]
 no-build-isolation = ["groundingdino"]
