@@ -1,0 +1,22 @@
+[workspace]
+authors = ["Raphael Druon <raphdruon@gmail.com>"]
+channels = ["conda-forge"]
+name = "svlr_noop_robot_server"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+# Deliberately standalone: a robot server runs on the robot's machine, whose
+# environment (ROS 2, vendor SDKs) has nothing to do with SVLR's. The only
+# contract between them is the HTTP API in ../ROBOT_SERVER_API.md.
+
+[tasks]
+serve = "python noop_robot_server.py"
+smoke = "python smoke_test.py"
+
+[dependencies]
+python = ">=3.10,<3.13"
+fastapi = "*"
+uvicorn = "*"
+numpy = "*"
+opencv = "*"
+requests = "*"
