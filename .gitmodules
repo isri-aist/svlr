@@ -9,3 +9,6 @@
 	path = benchmark/RMBENCH
 	url = https://github.com/norips/RMBench.git
 	branch = SVLR
+[submodule "webserver/pixi_ur_rtde"]
+	path = webserver/pixi_ur_rtde
+	url = https://github.com/khangtpham25/pixi_ur_rtde.git
