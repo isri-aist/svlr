@@ -18,7 +18,7 @@
     "close": 0.0
   },
   "place_approach_height_m": 0.04,
-  "place_tcp_clearance_m": 0.005,
+  "place_tcp_clearance_m": 0.01,
   "affordance_place_clearance_m": 0.003,
   "affordance_transport_clearance_m": 0.03,
   "press_contact_offset_m": 0.035,
