@@ -42,7 +42,7 @@
     "tcp_to_fingertip_m": 0.008849034011364,
     "tcp_to_fingertip_note": "RMBench measures 0.11224903401136399 from the SAPIEN panda_hand frame. eye_in_hand.robot_effector_frame here is panda_hand_tcp, which the Franka URDF places 0.1034 m further out, hence the difference. The field is validated as strictly positive but is not read by any computation today (see src/grasp_affordance.py); verify it against the commanded frame before relying on it."
   },
-  "return_to_init_end_of_batch": true,
+  "return_to_init_end_of_batch": false,
   "open_gripper_before_pick": true,
   "press_open_gripper_at_contact": false,
   "validate_place_release_z": true,
