@@ -3,11 +3,12 @@ from actions.shared_geometry_actions import SharedGeometryActions
 
 
 class UR7eActions(SharedGeometryActions):
-    """Franka Panda profile.
+    """UR7e profile.
 
-    Geometry, waypoints and sequences are shared with the simulation profile;
-    everything that differs -- the reachable Z range, the release clearance and
-    which optional steps each sequence includes -- lives in PANDA_action.json.
+    Geometry, waypoints and sequences are shared with the other profiles;
+    everything that differs -- the init pose, the reachable Z range, the
+    release clearance and which optional steps each sequence includes -- lives
+    in UR7e_action.json.
     """
 
     def __init__(self):

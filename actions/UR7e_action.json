@@ -2,10 +2,10 @@
   "robot_name": "UR7e",
   "description": "UR7e robot configuration",
   "init_pose": {
-    "pos_end_effector": [ 
+    "pos_end_effector": [
       0.1337,
       0.4925,
-      0.700,
+      0.7,
       0.0,
       0.0,
       -1.0,
@@ -54,7 +54,6 @@
     "depth": 0.0
   },
   "eye_in_hand": {
-    "robot_effector_frame": "panda_hand_tcp",
     "camera_frame": "camera_color_optical_frame",
     "translation": {
       "x": -0.027,
@@ -73,23 +72,6 @@
       "z": 0.0
     }
   },
-  "rot_mat": [
-    [
-      0.0,
-      0.0,
-      0.0
-    ],
-    [
-      0.0,
-      0.0,
-      0.0
-    ],
-    [
-      0.0,
-      0.0,
-      0.0
-    ]
-  ],
   "actions": [
     {
       "name": "pick_and_place",
