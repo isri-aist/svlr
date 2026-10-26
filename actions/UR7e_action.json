@@ -44,6 +44,7 @@
   },
   "return_to_init_end_of_batch": false,
   "open_gripper_before_pick": true,
+  "hold_after_pick_up": true,
   "press_open_gripper_at_contact": false,
   "validate_place_release_z": true,
   "use_symbolic_placement_surface_z": true,
@@ -74,13 +75,25 @@
   },
   "actions": [
     {
-      "name": "pick_and_place",
-      "program": "UR7e_pick_place",
-      "description": "Picks up an object and place it next to another one. By using this action, you don't need to use the move_to and open/close_gripper actions separately.",
+      "name": "pick_up",
+      "program": "UR7e_pick_up",
+      "description": "Grasps one visible object, lifts it and keeps holding it without releasing; the arm then returns to its home posture. Use it when the user only asks to pick up, grab or hold an object. The object stays held until a place action is executed in a later command.",
       "parameters": [
         {
-          "type": "array of two strings",
-          "description": "[object to pick name, destination object name]",
+          "type": "array of one string",
+          "description": "[object to pick up and hold]",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "place",
+      "program": "UR7e_place",
+      "description": "Places the object the robot is currently holding (picked up earlier with pick_up) on or next to another object, then releases it. Only use it while the robot holds an object. Do not name the held object, only the destination.",
+      "parameters": [
+        {
+          "type": "array of one string",
+          "description": "[destination object name]",
           "required": true
         }
       ]

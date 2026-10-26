@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import time
 
 from controller.camera import CameraFrame
+from src.grasp_check import EMPTY, evaluate_grasp, width_text
 
 if TYPE_CHECKING:
     from control_loop import ControlLoop
@@ -47,6 +48,14 @@ class RobotController(ABC):
     def get_episode_status(self):
         return None
 
+    def get_gripper_state(self):
+        """Gripper width and object status, or None when it cannot be read.
+
+        Expected keys: ``position``, ``closed_position`` and ``object_status``
+        (see src/grasp_check.py).
+        """
+        return None
+
     def request_episode_stop(self):
         return {"ok": False, "supported": False}
 
@@ -73,6 +82,8 @@ class Controller:
         self.batch_completion_callback = batch_completion_callback
 
         self.time_step: float = 0.05  # seconds between loop ticks
+        self.held_object_poll_period_s: float = 1.0
+        self._last_held_object_poll: float = 0.0
         self.max_try_to_find_entity: int = 3
 
         # Shared state (same names as the original)
@@ -89,6 +100,33 @@ class Controller:
         self.action_size: int = 0
         self.action_counter: int = 0
         self.action_progress: str = ""
+
+        # Let the action layer verify grasps with this robot's gripper.
+        self.controller.action.gripper_state_provider = self.node.get_gripper_state
+
+    def _check_held_object(self) -> None:
+        """Notice a held object that slipped out of the gripper.
+
+        Only polled while the robot is idle, when no gripper command is in
+        flight, so a closing or opening gripper is never mistaken for a loss.
+        """
+        action = self.controller.action
+        held_name = action.world_memory.held_object
+        if not held_name or not self.robot_is_idle:
+            return
+        now = time.monotonic()
+        if now - self._last_held_object_poll < self.held_object_poll_period_s:
+            return
+        self._last_held_object_poll = now
+
+        state = self.node.get_gripper_state()
+        if evaluate_grasp(state) != EMPTY:
+            return
+        action.world_memory.release_held_object()
+        action.notify(
+            f"Lost {held_name} while holding it: the gripper closed on nothing "
+            f"({width_text(state)})."
+        )
 
     def refresh_robot_pose(self, timeout_sec: float = 1.0) -> bool:
         """Fetch and store a fresh TCP pose before a perception observation."""
@@ -135,6 +173,8 @@ class Controller:
 
                 if self.user_prompt == "stop":
                     return
+
+                self._check_held_object()
 
                 if not self.language_pipeline_has_run:
                     continue

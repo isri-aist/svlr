@@ -18,7 +18,7 @@ from src.entity import Entity
 
 GOLDEN_PATH = Path(__file__).resolve().parent / "goldens" / "action_sequences.json"
 
-ROBOTS = ("RMBENCH", "PANDA", "UR10", "SO100")
+ROBOTS = ("RMBENCH", "PANDA", "UR7e", "UR10", "SO100")
 
 # A picked object 4 cm tall on a destination 2 cm tall. The height matters:
 # PANDA's validate_pick_and_place returns an empty sequence without one, which
@@ -68,17 +68,14 @@ def make_scenario() -> tuple[Entity, Entity]:
 def materialize(robot, steps: list[dict]) -> list:
     """Resolve a high-level step list into the low-level commands actually sent."""
     return [
-        robot.call_low_level_action(step["function"], *step["params"])
-        for step in steps
+        robot.call_low_level_action(step["function"], *step["params"]) for step in steps
     ]
 
 
 def collect_robot(robot_name: str) -> dict:
     robot = call_robot_class(robot_name)
     collected = {
-        "declared_actions": [
-            action["name"] for action in robot.robot_info["actions"]
-        ],
+        "declared_actions": [action["name"] for action in robot.robot_info["actions"]],
         "actions": {},
     }
     for action_name, build_params in HIGH_LEVEL_ACTIONS.items():
@@ -86,7 +83,12 @@ def collect_robot(robot_name: str) -> dict:
         if method is None:
             continue
         pick_entity, place_entity = make_scenario()
-        steps = method(*build_params(pick_entity, place_entity))
+        params = build_params(pick_entity, place_entity)
+        if action_name == "place" and getattr(robot, "hold_after_pick_up", False):
+            # src/action.py passes the object grasped by an earlier pick_up.
+            robot._prepare_transient_held_geometry(pick_entity)
+            params = (*params, pick_entity)
+        steps = method(*params)
         collected["actions"][action_name] = {
             "shape": [[step["function"], len(step["params"])] for step in steps],
             "payload": materialize(robot, steps),

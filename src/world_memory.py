@@ -7,7 +7,6 @@ from typing import Dict, Iterable, List, Optional
 
 from src.placement_geometry import entity_height_m
 
-
 Position = List[float]
 
 
@@ -55,6 +54,12 @@ class WorldMemory:
         self.completed_action_history: List[Dict[str, str]] = []
         self.completed_batch_history: List[Dict[str, object]] = []
         self.rejected_plans: List[Dict[str, object]] = []
+        # Object grasped by a pick_up and not released yet. ``held_entity`` is a
+        # snapshot taken when the pick finished, with the grasp geometry that a
+        # later ``place`` needs: the object is occluded by the gripper and no
+        # longer where it was observed.
+        self.held_object: Optional[str] = None
+        self.held_entity: Optional[object] = None
 
     # ------------------------------------------------------------------
     # Observation updates
@@ -154,7 +159,9 @@ class WorldMemory:
         object_record = self.get_or_create(object_name)
         destination_record = self.get_or_create(destination_name)
 
-        previous_position = object_position_before_pick or object_record.current_position_robot
+        previous_position = (
+            object_position_before_pick or object_record.current_position_robot
+        )
         if previous_position is not None:
             object_record.previous_position_robot = list(previous_position)
         previous_yaw = (
@@ -217,9 +224,12 @@ class WorldMemory:
         self,
         object_name: str,
         object_position_before_pick: Optional[Position] = None,
+        held_entity: Optional[object] = None,
     ):
         """Record that an object was grasped and remains held above the scene."""
         object_record = self.get_or_create(object_name)
+        self.held_object = object_record.name
+        self.held_entity = held_entity
         previous_position = (
             object_position_before_pick or object_record.current_position_robot
         )
@@ -235,6 +245,44 @@ class WorldMemory:
             dict(self.last_successful_action),
             limit=48,
         )
+
+    def apply_successful_place(
+        self,
+        object_name: str,
+        destination_name: str,
+        destination_position: Optional[Position] = None,
+    ):
+        """Record that the held object was released on a destination."""
+        object_record = self.get_or_create(object_name)
+        destination_record = self.get_or_create(destination_name)
+
+        if destination_position is not None:
+            estimated_position = list(destination_position)
+            object_record.current_position_robot = estimated_position.copy()
+            object_record.final_position_robot = estimated_position.copy()
+        object_record.visible = True
+
+        relation = {"type": "placed_on_or_near", "target": destination_record.name}
+        if relation not in object_record.relations:
+            object_record.relations.append(relation)
+
+        self.held_object = None
+        self.held_entity = None
+        self.last_successful_action = {
+            "action": "place",
+            "object": object_record.name,
+            "destination": destination_record.name,
+        }
+        self._append_bounded(
+            self.completed_action_history,
+            dict(self.last_successful_action),
+            limit=48,
+        )
+
+    def release_held_object(self):
+        """Forget the held object, e.g. because the gripper lost it."""
+        self.held_object = None
+        self.held_entity = None
 
     def record_rejected_plan(self, actions: List[Dict[str, object]], errors: List[str]):
         """Retain compact generic feedback for a later LLM continuation."""
@@ -260,9 +308,7 @@ class WorldMemory:
         """Group one acknowledged LLM batch for later iterative reasoning."""
         compact_actions = []
         for item in actions or []:
-            compact_action: Dict[str, str] = {
-                "action": str(item.get("action", ""))
-            }
+            compact_action: Dict[str, str] = {"action": str(item.get("action", ""))}
             for key in ("object", "destination", "target"):
                 value = item.get(key)
                 if value is not None:
@@ -324,10 +370,15 @@ class WorldMemory:
             nearest_name = None
             nearest_distance = None
             for slot_name, slot_position in initial_slots.items():
-                distance = sum(
-                    (float(a) - float(b)) ** 2
-                    for a, b in zip(record.current_position_robot[:3], slot_position[:3])
-                ) ** 0.5
+                distance = (
+                    sum(
+                        (float(a) - float(b)) ** 2
+                        for a, b in zip(
+                            record.current_position_robot[:3], slot_position[:3]
+                        )
+                    )
+                    ** 0.5
+                )
                 if nearest_distance is None or distance < nearest_distance:
                     nearest_name = slot_name
                     nearest_distance = distance
@@ -351,7 +402,9 @@ class WorldMemory:
     # Prompt serialization
     # ------------------------------------------------------------------
 
-    def to_prompt_json(self, environment_description_list: Optional[Iterable[object]] = None) -> Dict[str, object]:
+    def to_prompt_json(
+        self, environment_description_list: Optional[Iterable[object]] = None
+    ) -> Dict[str, object]:
         """Return compact abstract JSON for the LLM.
 
         Robot coordinates stay private to Python. The LLM sees names, visibility,
@@ -373,7 +426,7 @@ class WorldMemory:
                 and getattr(entity, "found", True)
             ]
 
-        return {
+        prompt_json: Dict[str, object] = {
             "schema": self.SCHEMA,
             "objects": [
                 self._record_to_prompt_object(self.objects[name])
@@ -387,8 +440,15 @@ class WorldMemory:
             "current_arrangement": self._current_symbolic_arrangement(),
             "rejected_plans": list(self.rejected_plans),
         }
+        if self.held_object:
+            # Only present while the gripper holds something, so prompts of
+            # robots that never hold an object between commands are unchanged.
+            prompt_json["currently_holding"] = self.held_object
+        return prompt_json
 
-    def to_prompt(self, environment_description_list: Optional[Iterable[object]] = None) -> str:
+    def to_prompt(
+        self, environment_description_list: Optional[Iterable[object]] = None
+    ) -> str:
         prompt_json = self.to_prompt_json(environment_description_list)
         current_arrangement = prompt_json["current_arrangement"]
         if current_arrangement:

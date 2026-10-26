@@ -23,6 +23,7 @@ import numpy as np
 
 from typing import List, Optional
 
+from src.grasp_check import EMPTY, read_grasp, width_text
 from src.world_memory import WorldMemory
 
 
@@ -41,6 +42,11 @@ class ActionManager:
             self.robot_action_class.set_runtime_context(perception=perception)
         self.world_memory = world_memory or WorldMemory()
         self.pending_memory_updates = []
+        # Returns the gripper state dict of the robot bridge, or None. Injected
+        # by the controller; without it, grasps are trusted, not verified.
+        self.gripper_state_provider = None
+        # Short messages for the operator (shown in the UI), e.g. a failed grasp.
+        self.notifications: List[str] = []
 
         # Initialize the similarity model when sentence-transformers is compatible.
         # Grounded-SAM-2/GroundingDINO currently requires an older transformers version,
@@ -61,7 +67,9 @@ class ActionManager:
                     self.robot_actions_name, convert_to_tensor=True
                 ).cpu()
             except Exception as exc:
-                print(f"Warning: sentence-transformers disabled, using text matching fallback: {exc}")
+                print(
+                    f"Warning: sentence-transformers disabled, using text matching fallback: {exc}"
+                )
                 self.similarity_model = None
                 self.robot_actions_embedding = None
         else:
@@ -70,6 +78,31 @@ class ActionManager:
                 f"{_SENTENCE_TRANSFORMERS_IMPORT_ERROR}"
             )
 
+    def notify(self, message: str):
+        """Tell the operator something went wrong with the physical state."""
+        print(f"[SVLR] {message}")
+        self.notifications.append(message)
+        del self.notifications[:-5]
+
+    def holds_between_prompts(self) -> bool:
+        """True for robots whose pick_up keeps the object for a later place."""
+        return bool(getattr(self.robot_action_class, "hold_after_pick_up", False))
+
+    def _held_object_lost(self) -> bool:
+        """Re-read the gripper; forget the held object if it closed on nothing."""
+        held_name = self.world_memory.held_object
+        if not held_name:
+            return False
+        verdict, state = read_grasp(self.gripper_state_provider)
+        if verdict != EMPTY:
+            return False
+        self.world_memory.release_held_object()
+        self.notify(
+            f"Lost {held_name}: the gripper closed on nothing "
+            f"({width_text(state)}); it is no longer held."
+        )
+        return True
+
     def run(
         self,
         action_text: str,
@@ -77,12 +110,19 @@ class ActionManager:
     ):
         action_list = []
         self.pending_memory_updates = []
+        self.notifications.clear()
         self.world_memory.update_from_observation(environment_description_list)
         llm_output_action_list = parse_action_text(action_text=action_text)
         print(f"Actions found in the LLM Response:\n{llm_output_action_list}")
 
         planning_entities = self._planning_entities_from_environment(
             environment_description_list
+        )
+
+        # Object held by the gripper while the plan is built; a ``place`` takes it
+        # as hidden last parameter, because the LLM only names the destination.
+        planned_held = (
+            self.world_memory.held_entity if self.world_memory.held_object else None
         )
 
         # Use sentence similarity to ensure that LLM output matches actions defined in robot_action.json and parameters defined by the VLM (environment_description_list)
@@ -106,6 +146,16 @@ class ActionManager:
                     parameters.append(p)
             else:
                 parameters = None
+
+            if self.holds_between_prompts():
+                if action_name == "place":
+                    destination = parameters[-1] if parameters else None
+                    parameters = [destination, planned_held]
+                    planned_held = None
+                elif action_name == "pick_up" and parameters:
+                    planned_held = parameters[0]
+                elif action_name == "pick_and_place":
+                    planned_held = None
 
             print(f"Formatted Action: {action_name}, Parameters: {parameters}")
             action_list.append({"action": action_name, "param": parameters})
@@ -181,6 +231,11 @@ class ActionManager:
 
     def _validate_executable_plan(self, action_list: list[dict]) -> list[str]:
         errors = []
+        holds = self.holds_between_prompts()
+        if holds and any(item.get("action") == "place" for item in action_list):
+            # The object may have slipped since the pick: check before moving.
+            self._held_object_lost()
+        holding_name = self.world_memory.held_object if holds else None
         for idx, executable_action in enumerate(action_list, start=1):
             action_name = executable_action.get("action")
             params = executable_action.get("param")
@@ -188,19 +243,61 @@ class ActionManager:
                 errors.append(f"step {idx}: unknown action '{action_name}'")
                 continue
 
+            if holds and action_name == "place":
+                destination = params[0] if params else None
+                held = params[1] if params and len(params) > 1 else None
+                if destination is None:
+                    errors.append(f"step {idx}: place has an unresolved destination")
+                elif not holding_name:
+                    errors.append(
+                        f"step {idx}: place needs a held object, but the robot is "
+                        "not holding anything; use pick_up first"
+                    )
+                elif held is None:
+                    errors.append(
+                        f"step {idx}: the grasp geometry of the held object "
+                        f"'{holding_name}' is unavailable; pick it up again"
+                    )
+                else:
+                    if getattr(held, "name", None) == getattr(
+                        destination, "name", None
+                    ):
+                        errors.append(
+                            f"step {idx}: cannot place the held object onto itself"
+                        )
+                    validator = getattr(
+                        self.robot_action_class, "validate_pick_and_place", None
+                    )
+                    if callable(validator):
+                        validation_error = validator(held, destination)
+                        if validation_error:
+                            errors.append(f"step {idx}: {validation_error}")
+                holding_name = None
+                continue
+
+            if holds and action_name in ("pick_up", "pick_and_place") and holding_name:
+                errors.append(
+                    f"step {idx}: {action_name} is impossible while the robot is "
+                    f"holding '{holding_name}'; place it first"
+                )
+
             if action_name == "pick_and_place":
                 if not params or len(params) < 2:
                     errors.append(f"step {idx}: pick_and_place requires two parameters")
                     continue
                 pick_entity, destination_entity = params[0], params[1]
                 if pick_entity is None or destination_entity is None:
-                    errors.append(f"step {idx}: pick_and_place has an unresolved parameter")
+                    errors.append(
+                        f"step {idx}: pick_and_place has an unresolved parameter"
+                    )
                     continue
                 if bool(getattr(pick_entity, "is_symbolic_position", False)):
                     errors.append(f"step {idx}: cannot pick a symbolic position")
                 if bool(getattr(pick_entity, "is_destination_subregion", False)):
                     errors.append(f"step {idx}: cannot pick a destination subregion")
-                if getattr(pick_entity, "name", None) == getattr(destination_entity, "name", None):
+                if getattr(pick_entity, "name", None) == getattr(
+                    destination_entity, "name", None
+                ):
                     errors.append(f"step {idx}: cannot place an object onto itself")
                 validator = getattr(
                     self.robot_action_class,
@@ -212,6 +309,8 @@ class ActionManager:
                     if validation_error:
                         errors.append(f"step {idx}: {validation_error}")
             elif action_name == "pick_up":
+                if params and params[0] is not None:
+                    holding_name = getattr(params[0], "name", None)
                 if not params or params[0] is None:
                     errors.append(f"step {idx}: pick_up requires one resolved object")
                 elif bool(getattr(params[0], "is_symbolic_position", False)):
@@ -224,7 +323,9 @@ class ActionManager:
                 elif bool(getattr(params[0], "is_symbolic_position", False)):
                     errors.append(f"step {idx}: cannot press a symbolic position")
             elif params is not None and any(param is None for param in params):
-                errors.append(f"step {idx}: action '{action_name}' has an unresolved parameter")
+                errors.append(
+                    f"step {idx}: action '{action_name}' has an unresolved parameter"
+                )
 
         # Symbolic initial locations are single-occupancy slots. Track only
         # objects that this plan intends to pick, leaving ordinary support and
@@ -242,8 +343,7 @@ class ActionManager:
             known_movable_names.update(
                 str(action.get("object"))
                 for action in completed_batch.get("actions", [])
-                if action.get("action") == "pick_and_place"
-                and action.get("object")
+                if action.get("action") == "pick_and_place" and action.get("object")
             )
         # Only objects manipulated by this plan occupy exchange slots.  Static
         # supports naturally coincide with their own initial coordinates; they
@@ -298,8 +398,12 @@ class ActionManager:
                         "action": "pick_and_place",
                         "object": picked_object.name,
                         "destination": destination_object.name,
-                        "object_position_before_pick": self._position_from_entity(picked_object),
-                        "destination_position": self._position_from_entity(destination_object),
+                        "object_position_before_pick": self._position_from_entity(
+                            picked_object
+                        ),
+                        "destination_position": self._position_from_entity(
+                            destination_object
+                        ),
                         "object_yaw_before_pick": self._yaw_from_entity(picked_object),
                         "destination_yaw": self._planned_destination_yaw(
                             picked_object,
@@ -327,7 +431,28 @@ class ActionManager:
                     {
                         "action": "pick_up",
                         "object": target.name,
-                        "object_position_before_pick": self._position_from_entity(target),
+                        "object_position_before_pick": self._position_from_entity(
+                            target
+                        ),
+                        # Same object as the one the pick builds its geometry on,
+                        # so it carries the grasp geometry when committed.
+                        "entity": target,
+                    }
+                )
+        elif (
+            action_name == "place"
+            and self.holds_between_prompts()
+            and parameters
+            and len(parameters) >= 2
+        ):
+            destination, held = parameters[0], parameters[1]
+            if destination is not None and held is not None:
+                self.pending_memory_updates.append(
+                    {
+                        "action": "place",
+                        "object": held.name,
+                        "destination": destination.name,
+                        "destination_position": self._position_from_entity(destination),
                     }
                 )
 
@@ -336,12 +461,15 @@ class ActionManager:
             return
 
         completed_batch = list(self.pending_memory_updates)
+        self._verify_final_grasp(completed_batch)
         for pending_update in completed_batch:
             if pending_update["action"] == "pick_and_place":
                 self.world_memory.apply_successful_pick_and_place(
                     object_name=pending_update["object"],
                     destination_name=pending_update["destination"],
-                    object_position_before_pick=pending_update.get("object_position_before_pick"),
+                    object_position_before_pick=pending_update.get(
+                        "object_position_before_pick"
+                    ),
                     destination_position=pending_update.get("destination_position"),
                     object_yaw_before_pick=pending_update.get("object_yaw_before_pick"),
                     destination_yaw=pending_update.get("destination_yaw"),
@@ -350,15 +478,54 @@ class ActionManager:
             elif pending_update["action"] == "press":
                 self.world_memory.apply_successful_press(pending_update["target"])
             elif pending_update["action"] == "pick_up":
+                held_entity = pending_update.get("entity")
                 self.world_memory.apply_successful_pick_up(
                     pending_update["object"],
                     pending_update.get("object_position_before_pick"),
+                    held_entity=(
+                        self._clone_entity_for_plan(held_entity)
+                        if held_entity is not None and self.holds_between_prompts()
+                        else None
+                    ),
+                )
+            elif pending_update["action"] == "place":
+                self.world_memory.apply_successful_place(
+                    pending_update["object"],
+                    pending_update["destination"],
+                    pending_update.get("destination_position"),
                 )
 
         self.world_memory.record_completed_batch(completed_batch)
         self.pending_memory_updates = []
         print("World memory updated after successful action sequence")
         print(self.world_memory.to_prompt())
+
+    def _verify_final_grasp(self, completed_batch: list[dict]):
+        """Drop a pick_up from ``completed_batch`` when the gripper closed on nothing.
+
+        Only a pick_up that is still held at the end of the batch can be checked:
+        a later place in the same batch has already opened the gripper.
+        """
+        if not self.holds_between_prompts():
+            return
+        held_update = None
+        for update in completed_batch:
+            if update["action"] == "pick_up":
+                held_update = update
+            elif update["action"] in ("place", "pick_and_place"):
+                held_update = None
+        if held_update is None:
+            return
+
+        verdict, state = read_grasp(self.gripper_state_provider)
+        if verdict != EMPTY:
+            return
+        completed_batch.remove(held_update)
+        self.world_memory.release_held_object()
+        self.notify(
+            f"Pick up {held_update['object']} failed: the gripper closed on "
+            f"nothing ({width_text(state)}); no object was grasped."
+        )
 
     @staticmethod
     def _position_from_entity(entity: Entity):
@@ -489,7 +656,9 @@ class ActionManager:
             image_position_hint=getattr(entity, "image_position_hint", None),
         )
         clone.pixel_pos = getattr(entity, "pixel_pos", None)
-        clone.camera_frame_pos = self._copy_position(getattr(entity, "camera_frame_pos", None))
+        clone.camera_frame_pos = self._copy_position(
+            getattr(entity, "camera_frame_pos", None)
+        )
         clone.robot_frame_pos = self._copy_position(
             position_override
             if position_override is not None
@@ -505,10 +674,16 @@ class ActionManager:
         clone.distance_sample_count = int(getattr(entity, "distance_sample_count", 0))
         clone.distance_valid_ratio = float(getattr(entity, "distance_valid_ratio", 0.0))
         clone.distance_source = getattr(entity, "distance_source", "invalid")
-        clone.distance_candidate_count = int(getattr(entity, "distance_candidate_count", 0))
-        clone.distance_raw_valid_count = int(getattr(entity, "distance_raw_valid_count", 0))
+        clone.distance_candidate_count = int(
+            getattr(entity, "distance_candidate_count", 0)
+        )
+        clone.distance_raw_valid_count = int(
+            getattr(entity, "distance_raw_valid_count", 0)
+        )
         clone.distance_raw_median_m = getattr(entity, "distance_raw_median_m", None)
-        clone.distance_mask_pixel_count = int(getattr(entity, "distance_mask_pixel_count", 0))
+        clone.distance_mask_pixel_count = int(
+            getattr(entity, "distance_mask_pixel_count", 0)
+        )
         clone.detection_score = getattr(entity, "detection_score", None)
         clone.detection_label = getattr(entity, "detection_label", None)
         clone.perception_backend = getattr(entity, "perception_backend", None)
@@ -664,7 +839,9 @@ class ActionManager:
                 entity.debug_metadata["world_xyz_stats"] = dict(stats)
         return planning_entities
 
-    def _planned_held_height(self, pick_entity: Entity, destination_entity: Entity) -> float:
+    def _planned_held_height(
+        self, pick_entity: Entity, destination_entity: Entity
+    ) -> float:
         height_fn = getattr(self.robot_action_class, "_entity_height_m", None)
         if callable(height_fn):
             try:
@@ -734,9 +911,8 @@ class ActionManager:
                 )
 
         planned_pos = list(destination_pos)
-        if (
-            len(planned_pos) >= 3
-            and not bool(getattr(destination_entity, "is_symbolic_position", False))
+        if len(planned_pos) >= 3 and not bool(
+            getattr(destination_entity, "is_symbolic_position", False)
         ):
             planned_pos[2] += self._planned_held_height(
                 pick_entity,
@@ -845,7 +1021,9 @@ class ActionManager:
         # detector/instance ordinals.
         for entity in environment_description_list:
             spatial_alias = getattr(entity, "debug_metadata", {}).get("spatial_alias")
-            if spatial_alias and target_norm == self._normalize_match_text(spatial_alias):
+            if spatial_alias and target_norm == self._normalize_match_text(
+                spatial_alias
+            ):
                 return entity
 
         for entity in environment_description_list:
@@ -889,7 +1067,9 @@ class ActionManager:
 
         # 2) Spatial disambiguation for LLM outputs such as "left cube".
         spatial_words = {"left", "right", "top", "bottom", "center", "middle"}
-        requested_spatial = [word for word in spatial_words if word in target_norm.split()]
+        requested_spatial = [
+            word for word in spatial_words if word in target_norm.split()
+        ]
         class_candidates = []
         for entity in environment_description_list:
             names_to_check = [
@@ -906,13 +1086,21 @@ class ActionManager:
                 class_candidates.append(entity)
         if requested_spatial and class_candidates:
             if "left" in requested_spatial:
-                return min(class_candidates, key=lambda ent: (ent.pixel_pos or (1e9, 1e9))[0])
+                return min(
+                    class_candidates, key=lambda ent: (ent.pixel_pos or (1e9, 1e9))[0]
+                )
             if "right" in requested_spatial:
-                return max(class_candidates, key=lambda ent: (ent.pixel_pos or (-1e9, -1e9))[0])
+                return max(
+                    class_candidates, key=lambda ent: (ent.pixel_pos or (-1e9, -1e9))[0]
+                )
             if "top" in requested_spatial:
-                return min(class_candidates, key=lambda ent: (ent.pixel_pos or (1e9, 1e9))[1])
+                return min(
+                    class_candidates, key=lambda ent: (ent.pixel_pos or (1e9, 1e9))[1]
+                )
             if "bottom" in requested_spatial:
-                return max(class_candidates, key=lambda ent: (ent.pixel_pos or (-1e9, -1e9))[1])
+                return max(
+                    class_candidates, key=lambda ent: (ent.pixel_pos or (-1e9, -1e9))[1]
+                )
             if "middle" in requested_spatial:
                 ordered = sorted(
                     class_candidates,
@@ -924,11 +1112,17 @@ class ActionManager:
                 return ordered[(len(ordered) - 1) // 2]
             if "center" in requested_spatial:
                 valid_positions = [
-                    ent.pixel_pos for ent in class_candidates if ent.pixel_pos is not None
+                    ent.pixel_pos
+                    for ent in class_candidates
+                    if ent.pixel_pos is not None
                 ]
                 if valid_positions:
-                    center_x = sum(float(pos[0]) for pos in valid_positions) / len(valid_positions)
-                    center_y = sum(float(pos[1]) for pos in valid_positions) / len(valid_positions)
+                    center_x = sum(float(pos[0]) for pos in valid_positions) / len(
+                        valid_positions
+                    )
+                    center_y = sum(float(pos[1]) for pos in valid_positions) / len(
+                        valid_positions
+                    )
                     return min(
                         class_candidates,
                         key=lambda ent: (
@@ -966,7 +1160,9 @@ class ActionManager:
                     if part
                 )
             )
-        matched_text = self.most_similar(target=llm_parameter, compare_list=compare_list)
+        matched_text = self.most_similar(
+            target=llm_parameter, compare_list=compare_list
+        )
         matched_index = compare_list.index(matched_text)
         return environment_description_list[matched_index]
 
@@ -1000,7 +1196,9 @@ class ActionManager:
                     position = [float(value) for value in position[:3]]
                 except (TypeError, ValueError, IndexError):
                     return None
-                if len(position) != 3 or not all(math.isfinite(value) for value in position):
+                if len(position) != 3 or not all(
+                    math.isfinite(value) for value in position
+                ):
                     return None
 
                 canonical_name = f"{subregion.get('label')} of {entity.name}"
@@ -1138,7 +1336,9 @@ class ActionManager:
             statistics.median(position[2] for position in positions),
         ]
         name = f"center of the {len(positions)} {group_text}"
-        entity = Entity(name, None, base_name="symbolic_position", source_name=target_norm)
+        entity = Entity(
+            name, None, base_name="symbolic_position", source_name=target_norm
+        )
         entity.robot_frame_pos = center
         entity.camera_frame_pos = list(center)
         entity.pixel_pos = None
@@ -1191,9 +1391,7 @@ class ActionManager:
         color = next(iter(colors))
         compatible = []
         for entity in environment_description_list or []:
-            base_name = self._normalize_match_text(
-                getattr(entity, "base_name", "")
-            )
+            base_name = self._normalize_match_text(getattr(entity, "base_name", ""))
             if base_name not in {"cube", "pad", "mat"}:
                 continue
             entity_text = self._normalize_match_text(
@@ -1248,7 +1446,9 @@ class ActionManager:
                 dy = max(0.0, float(q95[1]) - float(q05[1]))
                 radius = max(radius, 0.5 * math.hypot(dx, dy))
                 height = float(
-                    stats.get("robust_instance_z_extent_m", stats.get("z_extent_m", 0.0))
+                    stats.get(
+                        "robust_instance_z_extent_m", stats.get("z_extent_m", 0.0)
+                    )
                 )
                 if height > 0.002:
                     support_estimates.append(float(q95[2]) - height)
@@ -1320,7 +1520,9 @@ class ActionManager:
         return entity
 
     @staticmethod
-    def _parse_group_center_text(target_norm: str) -> Optional[tuple[str, Optional[int]]]:
+    def _parse_group_center_text(
+        target_norm: str,
+    ) -> Optional[tuple[str, Optional[int]]]:
         patterns = [
             r"^(?:center|centre|middle) of (?:the )?(?:(\d+) )?(.+)$",
             r"^(?:the )?(?:center|centre|middle) (?:of|between) (?:the )?(?:(\d+) )?(.+)$",
@@ -1359,8 +1561,7 @@ class ActionManager:
             )
         )
         available = {
-            singular(token)
-            for token in self._normalize_match_text(entity_text).split()
+            singular(token) for token in self._normalize_match_text(entity_text).split()
         }
         return bool(wanted) and wanted.issubset(available)
 
@@ -1383,7 +1584,7 @@ class ActionManager:
         ]
         for prefix in prefixes:
             if target_norm.startswith(prefix):
-                object_text = target_norm[len(prefix):].strip()
+                object_text = target_norm[len(prefix) :].strip()
                 return object_text or None
         return None
 
@@ -1398,7 +1599,9 @@ class ActionManager:
 
         for entity in environment_description_list:
             spatial_alias = getattr(entity, "debug_metadata", {}).get("spatial_alias")
-            if spatial_alias and object_norm == self._normalize_match_text(spatial_alias):
+            if spatial_alias and object_norm == self._normalize_match_text(
+                spatial_alias
+            ):
                 return entity
 
         for entity in environment_description_list:
@@ -1523,9 +1726,13 @@ class ActionManager:
         def score(item: str) -> float:
             item_norm = norm(item)
             item_tokens = set(item_norm.split())
-            token_overlap = len(target_tokens & item_tokens) / max(1, len(target_tokens | item_tokens))
+            token_overlap = len(target_tokens & item_tokens) / max(
+                1, len(target_tokens | item_tokens)
+            )
             seq = SequenceMatcher(None, target_norm, item_norm).ratio()
-            substring_bonus = 0.25 if target_norm in item_norm or item_norm in target_norm else 0.0
+            substring_bonus = (
+                0.25 if target_norm in item_norm or item_norm in target_norm else 0.0
+            )
             return seq + token_overlap + substring_bonus
 
         return max(compare_list, key=score)

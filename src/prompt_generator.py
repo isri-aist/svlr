@@ -32,7 +32,9 @@ class PromptGenerator:
         observed_attributes_prompt = self._observed_attributes_to_prompt(
             environment_description_list
         )
-        self.scene_graph_prompt = self._scene_graph_to_prompt(environment_description_list)
+        self.scene_graph_prompt = self._scene_graph_to_prompt(
+            environment_description_list
+        )
         self.memory_prompt = self.world_memory.to_prompt(environment_description_list)
 
         memory_rules = (
@@ -77,6 +79,15 @@ class PromptGenerator:
             "- Prefer a Scene graph free support/object as the temporary destination. If the movable objects rest directly on the workspace and no free support/object exists, use the exact symbolic destination 'free workspace position'; its collision-free coordinates are computed from observed geometry.\n"
             "- A movable object that belongs to the arrangement being changed is never a safe temporary destination: stacking on it changes or obstructs that arrangement. Use a free support or 'free workspace position' instead."
         )
+
+        if any(action["name"] == "place" for action in self.robot_info["actions"]):
+            planning_rules += (
+                "\n- Use action name place exactly when the robot is already holding an "
+                "object (World memory JSON lists it as currently_holding) and must put "
+                "it on or next to a destination. Give only the destination as parameter; "
+                "never name the held object. If currently_holding is absent, never output "
+                "place: use pick_up first. While an object is held, do not pick up another."
+            )
 
         if observed_attributes_prompt:
             planning_rules += (
@@ -141,7 +152,9 @@ class PromptGenerator:
         return "Observed object attributes:\n" + "\n".join(object_blocks)
 
     @staticmethod
-    def _environment_description_to_prompt(environment_description_list: List[Entity]) -> str:
+    def _environment_description_to_prompt(
+        environment_description_list: List[Entity],
+    ) -> str:
         if not environment_description_list:
             return "None"
 
@@ -186,7 +199,9 @@ class PromptGenerator:
             ordered_names = [name for _, name in sorted(entries)]
             order_lines.append(f"- {category}: " + " -> ".join(ordered_names))
         if order_lines:
-            lines.extend(["", "Image x-order by category (left to right):", *order_lines])
+            lines.extend(
+                ["", "Image x-order by category (left to right):", *order_lines]
+            )
         return "\n" + "\n".join(lines)
 
     @staticmethod

@@ -109,6 +109,10 @@ class SharedGeometryActions(RobotActions):
         self.use_symbolic_placement_surface_z = bool(
             robot_info.get("use_symbolic_placement_surface_z", True)
         )
+        # When set, pick_up grasps and keeps holding the object, and place
+        # releases the held object (passed in by src/action.py) on a destination
+        # in a later prompt. Otherwise pick_up/place keep their legacy sequences.
+        self.hold_after_pick_up = bool(robot_info.get("hold_after_pick_up", False))
 
     def _parse_command_z_bounds(self, robot_info: dict):
         """``None`` means no clamping at all, not an unbounded range."""
@@ -629,9 +633,7 @@ class SharedGeometryActions(RobotActions):
             return None
 
         if self._entity_height_m(pick_entity) <= 0.0:
-            return (
-                f"no reliable metric height for picked object '{pick_entity.name}'"
-            )
+            return f"no reliable metric height for picked object '{pick_entity.name}'"
         target_pos, _height, _enclosing, _symbolic = self._place_target_tcp_xyz(
             place_entity,
             held_entity=pick_entity,
@@ -667,28 +669,8 @@ class SharedGeometryActions(RobotActions):
             sequence.append(self._step("go_init", entity=button_entity))
         return sequence
 
-    def pick_and_place(self, pick_entity: Entity, place_entity: Entity):
-        validation_error = self.validate_pick_and_place(pick_entity, place_entity)
-        if validation_error:
-            print(f"[{self.robot_name} place rejected] {validation_error}")
-            return []
-
-        self._prepare_transient_held_geometry(pick_entity)
-        pick_quaternion, _alignment_delta_rad = self._resolve_pick_orientation(
-            pick_entity
-        )
-        target_quaternion, yaw_delta_rad = self._resolve_place_orientation(
-            pick_entity,
-            place_entity,
-            pick_quaternion_wxyz=pick_quaternion,
-        )
-        pick_params = [pick_entity]
-        if pick_quaternion is not None:
-            pick_params.append(pick_quaternion)
-        place_params = [place_entity, pick_entity]
-        if target_quaternion is not None:
-            place_params.extend([target_quaternion, yaw_delta_rad])
-
+    def _pick_segment(self, pick_entity: Entity, pick_params: list):
+        """Open (optionally), descend, grasp and lift ``pick_entity``."""
         sequence = []
         if self.open_gripper_before_pick:
             sequence.append(self._step("open_gripper", entity=pick_entity))
@@ -699,6 +681,12 @@ class SharedGeometryActions(RobotActions):
             self._step("close_gripper", entity=pick_entity),
             self._step("go_mid", pick_params, pick_entity),
             self._step("go_high", pick_params, pick_entity),
+        ]
+        return sequence
+
+    def _place_segment(self, place_entity: Entity, place_params: list):
+        """Carry the held object over ``place_entity``, release it and retreat."""
+        return [
             self._step("go_place_high", place_params, place_entity),
             self._step("go_place_approach", place_params, place_entity),
             self._step("go_place_low", place_params, place_entity),
@@ -706,6 +694,45 @@ class SharedGeometryActions(RobotActions):
             self._step("go_place_approach", place_params, place_entity),
             self._step("go_place_high", place_params, place_entity),
         ]
+
+    def _pick_params(self, pick_entity: Entity):
+        """Prepare the held geometry and return the parameters of the pick steps."""
+        self._prepare_transient_held_geometry(pick_entity)
+        pick_quaternion, _alignment_delta_rad = self._resolve_pick_orientation(
+            pick_entity
+        )
+        pick_params = [pick_entity]
+        if pick_quaternion is not None:
+            pick_params.append(pick_quaternion)
+        return pick_params, pick_quaternion
+
+    def _place_params(
+        self,
+        pick_entity: Entity,
+        place_entity: Entity,
+        pick_quaternion,
+    ):
+        target_quaternion, yaw_delta_rad = self._resolve_place_orientation(
+            pick_entity,
+            place_entity,
+            pick_quaternion_wxyz=pick_quaternion,
+        )
+        place_params = [place_entity, pick_entity]
+        if target_quaternion is not None:
+            place_params.extend([target_quaternion, yaw_delta_rad])
+        return place_params
+
+    def pick_and_place(self, pick_entity: Entity, place_entity: Entity):
+        validation_error = self.validate_pick_and_place(pick_entity, place_entity)
+        if validation_error:
+            print(f"[{self.robot_name} place rejected] {validation_error}")
+            return []
+
+        pick_params, pick_quaternion = self._pick_params(pick_entity)
+        place_params = self._place_params(pick_entity, place_entity, pick_quaternion)
+
+        sequence = self._pick_segment(pick_entity, pick_params)
+        sequence += self._place_segment(place_entity, place_params)
         if self.return_to_init_after_pick_and_place:
             sequence.append(self._step("go_init", entity=place_entity))
         return sequence
@@ -724,21 +751,48 @@ class SharedGeometryActions(RobotActions):
     def pick_up(self, entity: Entity):
         """Grasp, lift, and keep holding an object.
 
-        ``pick`` already implements this primitive. Exposing it under the
-        explicit public action name avoids misusing ``pick_and_place`` for
-        commands that require no release destination.
+        Without ``hold_after_pick_up`` this is the legacy ``pick``. With it, the
+        pick follows the same preparation as ``pick_and_place`` (held geometry,
+        grasp orientation, optional gripper opening) and stops after the lift.
+        It never ends with ``go_init``, which would open the gripper and drop
+        the object: the arm returns home through the controller, which leaves
+        the gripper alone.
         """
-        return self.pick(entity)
+        if not self.hold_after_pick_up:
+            return self.pick(entity)
 
-    def place(self, entity: Entity):
-        return [
-            self._step("go_high", [entity], entity, tracking=True),
-            self._step("go_place_approach", [entity], entity),
-            self._step("go_place_low", [entity], entity),
-            self._step("open_gripper", entity=entity),
-            self._step("go_place_approach", [entity], entity),
-            self._step("go_high", [entity], entity),
-        ]
+        if self.validate_place_release_z and self._entity_height_m(entity) <= 0.0:
+            print(
+                f"[{self.robot_name} pick_up rejected] "
+                f"no reliable metric height for picked object '{entity.name}'"
+            )
+            return []
+
+        pick_params, _pick_quaternion = self._pick_params(entity)
+        return self._pick_segment(entity, pick_params)
+
+    def place(self, entity: Entity, held_entity: Entity | None = None):
+        """Release ``held_entity`` (grasped by an earlier ``pick_up``) on ``entity``."""
+        if not self.hold_after_pick_up:
+            return [
+                self._step("go_high", [entity], entity, tracking=True),
+                self._step("go_place_approach", [entity], entity),
+                self._step("go_place_low", [entity], entity),
+                self._step("open_gripper", entity=entity),
+                self._step("go_place_approach", [entity], entity),
+                self._step("go_high", [entity], entity),
+            ]
+
+        if held_entity is None:
+            print(f"[{self.robot_name} place rejected] no object is being held")
+            return []
+        validation_error = self.validate_pick_and_place(held_entity, entity)
+        if validation_error:
+            print(f"[{self.robot_name} place rejected] {validation_error}")
+            return []
+
+        place_params = self._place_params(held_entity, entity, None)
+        return self._place_segment(entity, place_params)
 
     def move_to(self, entity: Entity):
         return [self._step("go_high", [entity], entity, tracking=True)]

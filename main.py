@@ -63,7 +63,9 @@ class SVLR:
         self.depth_temporal_window = 5
         self._depth_history = []
         self.session_episode_id = 0
-        self.debug_rgbd_perception = bool(getattr(self.args, "debug_rgbd_perception", False))
+        self.debug_rgbd_perception = bool(
+            getattr(self.args, "debug_rgbd_perception", False)
+        )
         self.manual_control_enabled = bool(
             getattr(self.args, "enable_manual_control", False)
         )
@@ -265,7 +267,9 @@ class SVLR:
 
         time.sleep(timeout_sec)
 
-    def _wait_for_end_action(self, robot_controller, description, timeout_s: float = 30.0):
+    def _wait_for_end_action(
+        self, robot_controller, description, timeout_s: float = 30.0
+    ):
         """Consume one completion signal so it cannot leak into the next action.
 
         Used by every command SVLR sends outside the control loop (the startup
@@ -485,7 +489,9 @@ class SVLR:
 
         world_xyz, source = self._world_point_at_pixel(pixel)
         if world_xyz is None:
-            return f"No 3D point for pixel ({int(pixel[0])}, {int(pixel[1])}): {source}."
+            return (
+                f"No 3D point for pixel ({int(pixel[0])}, {int(pixel[1])}): {source}."
+            )
 
         action = self._manual_move_action(world_xyz, offset_m)
         command = action[0].get("pos_end_effector", [])
@@ -520,9 +526,7 @@ class SVLR:
         ok, status = self._send_manual_action(action, "Home reset")
         pose = action[0].get("pos_end_effector", [])
         prefix = "Home pose" if ok else "Home reset failed"
-        return (
-            f"{prefix}: {[round(float(value), 4) for value in pose[:3]]} m\n{status}"
-        )
+        return f"{prefix}: {[round(float(value), 4) for value in pose[:3]]} m\n{status}"
 
     def process_llm_command(self, prompt):
         if self.rmbench_closed_loop:
@@ -584,8 +588,7 @@ class SVLR:
     @staticmethod
     def _rmbench_episode_ended(status):
         return isinstance(status, dict) and any(
-            status.get(key) is True
-            for key in ("done", "success", "stop_requested")
+            status.get(key) is True for key in ("done", "success", "stop_requested")
         )
 
     def _wait_for_rmbench_batch(self, episode_id, remote_episode_id):
@@ -647,9 +650,7 @@ class SVLR:
         rejected_plans = prompt_memory.get("rejected_plans", [])
         last_rejection = rejected_plans[-1] if rejected_plans else None
         validator_errors = (
-            last_rejection.get("errors", [])
-            if isinstance(last_rejection, dict)
-            else []
+            last_rejection.get("errors", []) if isinstance(last_rejection, dict) else []
         )
         facts = {
             "cycle": cycle,
@@ -770,24 +771,23 @@ class SVLR:
                         break
                     continue
 
-                outcome = self._wait_for_rmbench_batch(
-                    episode_id, remote_episode_id
-                )
+                outcome = self._wait_for_rmbench_batch(episode_id, remote_episode_id)
                 if outcome != "batch_completed":
                     self.robot_controller.language_pipeline_has_run = False
                     if outcome == "episode_ended":
                         status = self._rmbench_episode_status()
-                        if (
-                            isinstance(status, dict)
-                            and status.get("success") is True
-                        ):
+                        if isinstance(status, dict) and status.get("success") is True:
                             if (
-                                len(self.controller.world_memory.completed_batch_history)
+                                len(
+                                    self.controller.world_memory.completed_batch_history
+                                )
                                 <= completed_batches_before
                             ):
                                 self.controller.action.commit_completed_actions()
                             if (
-                                len(self.controller.world_memory.completed_batch_history)
+                                len(
+                                    self.controller.world_memory.completed_batch_history
+                                )
                                 > completed_batches_before
                             ):
                                 self._record_rmbench_batch_outcome(cycle, "success")
@@ -1043,7 +1043,10 @@ class SVLR:
         # Always persist the last overlay so debugging does not depend on
         # Gradio's live stream refresh timing.
         try:
-            debug_path = getattr(self.args, "perception_overlay_debug_path", "") or "/tmp/svlr_last_perception_overlay.png"
+            debug_path = (
+                getattr(self.args, "perception_overlay_debug_path", "")
+                or "/tmp/svlr_last_perception_overlay.png"
+            )
             # cv2.imwrite expects BGR. The UI frame is RGB in normal Gradio paths.
             cv2.imwrite(debug_path, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
         except Exception as exc:
@@ -1082,7 +1085,9 @@ class SVLR:
             "score": round(float(score), 3) if score is not None else None,
             "bbox": bbox,
             "pixel": record.get("pixel"),
-            "distance_m": round(float(distance_m), 4) if distance_m is not None else None,
+            "distance_m": (
+                round(float(distance_m), 4) if distance_m is not None else None
+            ),
             "distance_valid": record.get("distance_valid"),
             "robot_xyz": cls._round_sequence(record.get("robot_xyz"), digits=4),
             "mask_pixels": record.get("mask_pixels"),
@@ -1130,7 +1135,12 @@ class SVLR:
     def process_vlm_for_display_rgb(self):
         """UI-only VLM run that also refreshes the RGB image overlay."""
         if not self._process_vlm_core():
-            return "", [], self._current_perception_display_frame(), self._current_perception_debug_records()
+            return (
+                "",
+                [],
+                self._current_perception_display_frame(),
+                self._current_perception_debug_records(),
+            )
         return (
             self.vlm_output,
             self.objects_found,
@@ -1236,7 +1246,9 @@ class SVLR:
 
         normalized = np.zeros(depth.shape, dtype=np.uint8)
         normalized_float = (depth - near) * (255.0 / (far - near))
-        normalized[valid_mask] = np.clip(normalized_float[valid_mask], 0, 255).astype(np.uint8)
+        normalized[valid_mask] = np.clip(normalized_float[valid_mask], 0, 255).astype(
+            np.uint8
+        )
 
         color_map = getattr(cv2, "COLORMAP_TURBO", cv2.COLORMAP_JET)
         depth_bgr = cv2.applyColorMap(normalized, color_map)
@@ -1250,7 +1262,9 @@ class SVLR:
         self.depth_frame = camera_frame.depth_frame
         self.camera_intrinsics = camera_frame.intrinsics
         self.camera_world_xyz_image_m = getattr(camera_frame, "world_xyz_image_m", None)
-        self.camera_control_metadata = getattr(camera_frame, "control_metadata", None) or {}
+        self.camera_control_metadata = (
+            getattr(camera_frame, "control_metadata", None) or {}
+        )
         self._update_depth_history(self.depth_image_m)
 
         # Keep the argparse object visible to downstream code without changing
@@ -1320,6 +1334,11 @@ class SVLR:
                 self.frame_with_masks_and_centers,
                 self._depth_to_display_image(self.depth_image_m),
             )
+
+    def get_notifications(self):
+        """Operator messages from the action layer, e.g. a failed grasp."""
+        notifications = self.controller.action.notifications
+        return "\n".join(notifications) if notifications else "No notifications"
 
     def get_robot_state(self):
         if (
@@ -1394,6 +1413,13 @@ class SVLR:
                         every=timer,
                         lines=3,
                     )
+                    self.robot_notifications = gr.Textbox(
+                        label="grasp and robot notifications",
+                        interactive=False,
+                        value=self.get_notifications,
+                        every=timer,
+                        lines=2,
+                    )
 
                 # --- RIGHT SIDE (VLM) ---
                 with gr.Column(scale=1):
@@ -1401,7 +1427,9 @@ class SVLR:
                     if self._show_depth_camera():
                         with gr.Row():
                             video_display = gr.Image(label="RGB Camera", streaming=True)
-                            depth_display = gr.Image(label="Depth Camera", streaming=True)
+                            depth_display = gr.Image(
+                                label="Depth Camera", streaming=True
+                            )
                     else:
                         video_display = gr.Image(label="Live Camera", streaming=True)
                         depth_display = None
@@ -1578,9 +1606,7 @@ def _parse_simulation_intrinsics(value: str):
     try:
         fx, fy, ppx, ppy = [float(part) for part in text.split(",")]
     except ValueError:
-        print(
-            f"Ignoring --simulation_intrinsics {value!r}: expected 'fx,fy,ppx,ppy'"
-        )
+        print(f"Ignoring --simulation_intrinsics {value!r}: expected 'fx,fy,ppx,ppy'")
         return None
     # Width/height are filled in by the frame source from the loaded image.
     return SimpleIntrinsics(width=0, height=0, fx=fx, fy=fy, ppx=ppx, ppy=ppy)
@@ -1888,7 +1914,10 @@ def parser_args():
     parser.add_argument(
         "--perception-overlay-debug-path",
         type=str,
-        default=os.environ.get("SVLR_PERCEPTION_OVERLAY_DEBUG_PATH", "/tmp/svlr_last_perception_overlay.png"),
+        default=os.environ.get(
+            "SVLR_PERCEPTION_OVERLAY_DEBUG_PATH",
+            "/tmp/svlr_last_perception_overlay.png",
+        ),
         help="Where to save the latest perception overlay image for external inspection.",
     )
     parser.add_argument(
@@ -1925,7 +1954,9 @@ def parser_args():
     parser.add_argument(
         "--perception-input-debug-dir",
         type=str,
-        default=os.environ.get("SVLR_PERCEPTION_INPUT_DEBUG_DIR", "/tmp/svlr_perception_inputs"),
+        default=os.environ.get(
+            "SVLR_PERCEPTION_INPUT_DEBUG_DIR", "/tmp/svlr_perception_inputs"
+        ),
         help="Directory where the exact VLM and segmentation input images are saved.",
     )
     parser.add_argument(
@@ -2002,9 +2033,7 @@ def parser_args():
     parser.add_argument(
         "--candidate-refinement-crop-long-side",
         type=int,
-        default=int(
-            os.environ.get("SVLR_CANDIDATE_REFINEMENT_CROP_LONG_SIDE", "256")
-        ),
+        default=int(os.environ.get("SVLR_CANDIDATE_REFINEMENT_CROP_LONG_SIDE", "256")),
         help="Long-side resolution of each masked candidate row.",
     )
     parser.add_argument(
@@ -2063,7 +2092,9 @@ def parser_args():
     parser.add_argument(
         "--grounded-sam2-sam2-config",
         type=str,
-        default=os.environ.get("SVLR_SAM2_CONFIG", "configs/sam2.1/sam2.1_hiera_l.yaml"),
+        default=os.environ.get(
+            "SVLR_SAM2_CONFIG", "configs/sam2.1/sam2.1_hiera_l.yaml"
+        ),
         help="SAM2 config name/path used by build_sam2.",
     )
     parser.add_argument(
@@ -2179,7 +2210,9 @@ def parser_args():
     parser.add_argument(
         "--locateanything-server-url",
         type=str,
-        default=os.environ.get("SVLR_LOCATEANYTHING_SERVER_URL", "http://127.0.0.1:7869"),
+        default=os.environ.get(
+            "SVLR_LOCATEANYTHING_SERVER_URL", "http://127.0.0.1:7869"
+        ),
         help="Base URL for the optional LocateAnything worker.",
     )
     parser.add_argument(

@@ -2,7 +2,11 @@ import requests
 
 from controller.action_transport import ActionSendGate, normalize_action_payload
 
-from controller.camera import CameraFrame, RemoteRGBDFrameSource, create_local_frame_source
+from controller.camera import (
+    CameraFrame,
+    RemoteRGBDFrameSource,
+    create_local_frame_source,
+)
 from controller.controller import RobotController
 
 
@@ -78,6 +82,16 @@ class WebRobotController(RobotController):
             data = r.json()
             # Return None if the server has no pose yet
             return data.get("pose")
+        except (requests.RequestException, ValueError):
+            return None
+
+    def get_gripper_state(self):
+        """Gripper state from the bridge, or None (no gripper, no bridge, error)."""
+        try:
+            r = requests.get(f"{self.base_url}/gripper", timeout=1.0)
+            r.raise_for_status()
+            state = r.json()
+            return state if isinstance(state, dict) and state else None
         except (requests.RequestException, ValueError):
             return None
 

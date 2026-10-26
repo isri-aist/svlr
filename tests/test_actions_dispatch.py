@@ -80,6 +80,14 @@ REFLECTIVE_HOOKS = {
         "set_runtime_context",
         "validate_pick_and_place",
     },
+    "UR7e": {
+        "_entity_height_m",
+        "_prepare_transient_held_geometry",
+        "_planned_object_center_xyz",
+        "_place_target_tcp_xyz",
+        "set_runtime_context",
+        "validate_pick_and_place",
+    },
     "UR10": set(),
     "SO100": set(),
 }
@@ -100,9 +108,9 @@ def test_declared_actions_exist_as_methods(robot_name):
     robot = call_robot_class(robot_name)
 
     for action in robot.robot_info["actions"]:
-        assert callable(getattr(robot, action["name"], None)), (
-            f"{robot_name} JSON declares {action['name']!r} with no matching method"
-        )
+        assert callable(
+            getattr(robot, action["name"], None)
+        ), f"{robot_name} JSON declares {action['name']!r} with no matching method"
 
 
 @pytest.mark.parametrize("robot_name", ROBOTS)
@@ -161,7 +169,5 @@ def test_sequence_payload(robot_name, action_name, observed):
 @pytest.mark.parametrize("robot_name", ROBOTS)
 def test_golden_covers_every_action_the_profile_implements(robot_name, observed):
     """Guards against an action quietly dropping out of the golden file."""
-    assert set(observed[robot_name]["actions"]) == set(
-        GOLDENS[robot_name]["actions"]
-    )
+    assert set(observed[robot_name]["actions"]) == set(GOLDENS[robot_name]["actions"])
     assert set(observed[robot_name]["actions"]) <= set(HIGH_LEVEL_ACTIONS)
