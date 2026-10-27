@@ -23,6 +23,7 @@ bash "${SCRIPT_DIR}/run_svlr_rmbench.sh" \
     --robot_name UR7e \
     --no-enable-candidate-vlm-refinement \
     --enable-manual-control \
+    --enable-llm-retry \
     --http_server "${HTTP_SERVER}" \
     "$@" \
 2>&1 | tee "${SVLR_RUNTIME_DIR}/svlr.log"
