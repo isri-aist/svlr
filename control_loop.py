@@ -4,6 +4,7 @@ from src.perception_backends import resolve_segmentation_backend
 from src.vlm import VLM
 from src.prompt_generator import PromptGenerator
 from src.action import ActionManager
+from src.action_retry import run_llm_with_retry
 from src.world_memory import WorldMemory
 from tools.read_json import read_robot_json
 from tools.robot_tool import RobotCamera
@@ -24,6 +25,7 @@ class ControlLoop:
         # Save LLM parameters
         self.llm_temperature = args.llm_temperature
         self.llm_name = args.llm_name
+        self.enable_llm_retry = bool(getattr(args, "enable_llm_retry", False))
         self.llm_provider = args.llm_provider
         self.llm_is_chat = args.llm_is_chat
         self.llm_thinking = getattr(args, "llm_thinking", False)
@@ -300,15 +302,26 @@ class ControlLoop:
             thinking=self.llm_thinking,
         )
         print(f"Generated Prompt:\n{self.llm.render_prompt(prompt)}")
-        llm_output = self.llm.run(prompt)
+        self.action.notifications.clear()
+        result = run_llm_with_retry(
+            self.llm.run,
+            prompt,
+            self.action,
+            retry=self.enable_llm_retry,
+        )
+        llm_output = result.output
         # Reset the LLM model to free up GPU memory
         self.llm = None
         torch.cuda.empty_cache()
         print(f"LLM Response:\n{llm_output}")
-        self.action_run(
-            llm_output,
-            environment_description_list,
-        )
+        if result.executable:
+            self.action_run(
+                llm_output,
+                environment_description_list,
+                clear_notifications=False,
+            )
+        else:
+            self.action.robot_action_class.reset_actions()
         print(f"Generated actions:\n{self.get_actions()}")
         return self.get_actions(), llm_output
 
@@ -327,10 +340,12 @@ class ControlLoop:
         self,
         llm_output: str,
         environment_description_list: List[Entity],
+        clear_notifications: bool = True,
     ):
         self.action.run(
             llm_output,
             environment_description_list,
+            clear_notifications=clear_notifications,
         )
 
     def reset_session(self):

@@ -1384,6 +1384,13 @@ class SVLR:
                     final_command = gr.Textbox(
                         label="System Final Command", interactive=False, lines=3
                     )
+                    self.robot_notifications = gr.Textbox(
+                        label="Notification",
+                        interactive=False,
+                        value=self.get_notifications,
+                        every=timer,
+                        lines=2,
+                    )
                     gr.Markdown("### 🤖 Robot Control")
                     reset_session_button = gr.Button("Reset Session")
                     reset_home_button = None
@@ -1412,13 +1419,6 @@ class SVLR:
                         value=self.get_robot_state,
                         every=timer,
                         lines=3,
-                    )
-                    self.robot_notifications = gr.Textbox(
-                        label="grasp and robot notifications",
-                        interactive=False,
-                        value=self.get_notifications,
-                        every=timer,
-                        lines=2,
                     )
 
                 # --- RIGHT SIDE (VLM) ---
@@ -1904,6 +1904,18 @@ def parser_args():
             "a button that returns the robot to its configured init_pose. Off "
             "by default so an unattended or benchmark run cannot be moved by a "
             "stray click; SVLR_ENABLE_MANUAL_CONTROL=1 also enables it."
+        ),
+    )
+    parser.add_argument(
+        "--enable-llm-retry",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("SVLR_ENABLE_LLM_RETRY", False),
+        help=(
+            "Ask the LLM once more when its answer is invalid JSON or uses an "
+            "action the robot does not have, and show the problem in the "
+            "Notification box. Off by default: the LLM is asked once, the problem "
+            "is reported and nothing is executed. SVLR_ENABLE_LLM_RETRY=1 "
+            "also enables it."
         ),
     )
     parser.add_argument(

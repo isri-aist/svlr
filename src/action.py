@@ -103,14 +103,50 @@ class ActionManager:
         )
         return True
 
+    @staticmethod
+    def invalid_action_json(action_text: str) -> Optional[str]:
+        """Why the LLM output is not a usable action list, or None if it is."""
+        clean_text = re.sub(r"```(?:json)?", "", action_text or "").strip()
+        try:
+            parsed = json.loads(clean_text)
+        except json.JSONDecodeError as exc:
+            return f"invalid JSON syntax ({exc.msg} at line {exc.lineno} column {exc.colno})"
+        if not isinstance(parsed, list):
+            return "the answer is not a JSON array"
+        for index, entry in enumerate(parsed, start=1):
+            if not isinstance(entry, dict) or not isinstance(entry.get("action"), str):
+                return f'item {index} is not an object with an "action" string'
+        return None
+
+    def unavailable_actions(self, action_text: str) -> list[str]:
+        """Action names in the LLM output that this robot does not offer.
+
+        Judged on the raw name, before ``most_similar`` would silently map it to
+        the nearest listed action. Spelling variants (case, ``_`` vs space) of a
+        listed action are accepted.
+        """
+        available = {self._action_key(name) for name in self.robot_actions_name}
+        unavailable = []
+        for llm_action in parse_action_text(action_text=action_text):
+            name = llm_action["action"]
+            if self._action_key(name) not in available and name not in unavailable:
+                unavailable.append(name)
+        return unavailable
+
+    @staticmethod
+    def _action_key(name: str) -> str:
+        return re.sub(r"[\s_\-]+", " ", str(name or "")).strip().lower()
+
     def run(
         self,
         action_text: str,
         environment_description_list: List[Entity],
+        clear_notifications: bool = True,
     ):
         action_list = []
         self.pending_memory_updates = []
-        self.notifications.clear()
+        if clear_notifications:
+            self.notifications.clear()
         self.world_memory.update_from_observation(environment_description_list)
         llm_output_action_list = parse_action_text(action_text=action_text)
         print(f"Actions found in the LLM Response:\n{llm_output_action_list}")
