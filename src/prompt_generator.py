@@ -5,6 +5,7 @@ from typing import List, Optional
 from src.perception import Perception
 from src.entity import Entity
 from src.world_memory import WorldMemory
+from tools.read_json import read_action_prompt
 
 
 class PromptGenerator:
@@ -56,15 +57,12 @@ class PromptGenerator:
 
         planning_rules = (
             "Planning rules:\n"
-            "- Output only actions from the listed robot actions; never invent actions such as swap, exchange, move, put, or pick.\n"
-            "- Use action name pick_and_place exactly when the robot must move an object to a destination.\n"
-            "- Use action name pick_up exactly when the robot must grasp, lift, and keep holding an object without placing or releasing it.\n"
+            "- Output only actions from the listed robot actions; never invent actions.\n"
             "- When a command first identifies a reference object on one support and then asks for the corresponding object elsewhere, choose the visible same-category instance at the requested location, not the reference instance on its support.\n"
             "- Resolve user words such as block/item/object to the best matching visible object names from Environment Description.\n"
             "- Resolve block as a raised cube, never a pad/mat. Resolve lid/cover/container to a visible cover; if its visual category is imperfect, prefer a large tan/brown rimmed or hollow object labeled breadbasket/plasticbox/pad over a small colored cube.\n"
             "- Resolve requested spatial roles only from observed action_alias or image geometry, never from numeric instance suffixes.\n"
             "- When the command refers to all objects or a plural category, include every matching visible instance even if a support relation is absent.\n"
-            "- For multi-step plans, reason that each pick_and_place changes that object's current position for later actions in the same JSON array.\n"
             "- Bind every relational role before planning and preserve that binding across all steps: when same-category objects contrast and exactly one has supported_by, 'on/started on a support' selects that supported object, while 'between supports' selects the other object explicitly listed as not supported_by any visible support. A later 'the other object' selects the opposite binding; never swap the two roles.\n"
             "- If an earlier step moves an object away from a described space/location and a later step places another object into that vacated space, use '<first moved object> initial position' as the destination.\n"
             "- To uncover/reveal after earlier cover placements, first map each covered target to the covering object used on it. Then follow the requested target sequence exactly: for each target, move its mapped covering object to '<covering object> initial position'. Never reorder by covering-object suffix.\n"
@@ -72,22 +70,10 @@ class PromptGenerator:
             "- When the command says return/put back to an original or initial position, use '<moved object> initial position' for every moved object, not a support.\n"
             "- For an observed integer repetition count N, emit exactly N repeated action objects: N=0 omits that target entirely (never emit one), N=1 emits one, and larger N emits N.\n"
             "- Respect destination capacity: for a small single-object support, complete one object's requested placement and return before placing the next object there; only accumulate objects on a destination visibly large enough.\n"
-            "- When a destination lists visible subregions, place multiple requested objects in distinct subregions; distribute two objects across the two outermost available subregions. Use the exact '<subregion> of <object name>' strings listed in Environment Description.\n"
-            "- To swap or exchange two movable objects, decompose it into pick_and_place actions.\n"
-            "- For a first swap/exchange, preserve both occupied slots with '<object> initial position'. First move object A to a safe temporary destination, move object B to A's occupied slot, then move A to B's occupied slot.\n"
-            "- For every continuation exchange, read SLOT_A=current_arrangement[A] and SLOT_B=current_arrangement[B] before planning. Emit A to the temporary destination, B to the exact SLOT_A string, then A to the exact SLOT_B string. A's occupied slot can be named after a different object; never substitute 'A initial position' unless current_arrangement[A] says exactly that.\n"
-            "- Prefer a Scene graph free support/object as the temporary destination. If the movable objects rest directly on the workspace and no free support/object exists, use the exact symbolic destination 'free workspace position'; its collision-free coordinates are computed from observed geometry.\n"
-            "- A movable object that belongs to the arrangement being changed is never a safe temporary destination: stacking on it changes or obstructs that arrangement. Use a free support or 'free workspace position' instead."
+            "- When a destination lists visible subregions, place multiple requested objects in distinct subregions; distribute two objects across the two outermost available subregions. Use the exact '<subregion> of <object name>' strings listed in Environment Description."
         )
 
-        if any(action["name"] == "place" for action in self.robot_info["actions"]):
-            planning_rules += (
-                "\n- Use action name place exactly when the robot is already holding an "
-                "object (World memory JSON lists it as currently_holding) and must put "
-                "it on or next to a destination. Give only the destination as parameter; "
-                "never name the held object. If currently_holding is absent, never output "
-                "place: use pick_up first. While an object is held, do not pick up another."
-            )
+        action_rules = self._action_rules()
 
         if observed_attributes_prompt:
             planning_rules += (
@@ -106,13 +92,27 @@ class PromptGenerator:
                 self.memory_prompt,
                 memory_rules,
                 planning_rules,
+                action_rules,
                 self.robot_prompt,
                 self.user_command,
                 "Solution:",
             ]
         )
-        prompt = "\n\n".join(prompt_sections)
+        prompt = "\n\n".join(section for section in prompt_sections if section)
         return prompt
+
+    def _action_rules(self) -> str:
+        """Planning rules of the actions this robot declares, in declared order."""
+        blocks = []
+        for action in self.robot_info["actions"]:
+            rules = read_action_prompt(action["name"])
+            if rules is None:
+                print(
+                    f"No action prompt file for '{action['name']}'; using its description only."
+                )
+                continue
+            blocks.append(rules)
+        return "\n\n".join(["Action rules:", *blocks]) if blocks else ""
 
     @staticmethod
     def _observed_attributes_to_prompt(

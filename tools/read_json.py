@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import json
 
@@ -23,3 +25,18 @@ def read_llm_prompt_json(llm_name: str) -> str:
         llm_prompt = prompt_json["default"]
         print(f"LLM prompt for {llm_name} not found. Using default prompt.")
     return llm_prompt
+
+
+def read_action_prompt(action_name: str) -> str | None:
+    """Planning rules of one action, from ``actions/prompts/<action_name>.md``."""
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)),
+        "actions",
+        "prompts",
+        f"{action_name}.md",
+    )
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
