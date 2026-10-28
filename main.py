@@ -1340,6 +1340,10 @@ class SVLR:
         notifications = self.controller.action.notifications
         return "\n".join(notifications) if notifications else "No notifications"
 
+    def get_llm_prompt(self):
+        """The full prompt last sent to the LLM (the retry prompt if it retried)."""
+        return self.controller.last_llm_prompt or "No prompt sent yet"
+
     def get_robot_state(self):
         if (
             self.robot_controller.end_action_received
@@ -1390,6 +1394,15 @@ class SVLR:
                         value=self.get_notifications,
                         every=timer,
                         lines=2,
+                    )
+                    self.llm_prompt_display = gr.Textbox(
+                        label="LLM Prompt",
+                        interactive=False,
+                        value=self.get_llm_prompt,
+                        every=timer,
+                        lines=6,
+                        max_lines=20,
+                        show_copy_button=True,
                     )
                     gr.Markdown("### 🤖 Robot Control")
                     reset_session_button = gr.Button("Reset Session")

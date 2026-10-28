@@ -26,6 +26,8 @@ class ControlLoop:
         self.llm_temperature = args.llm_temperature
         self.llm_name = args.llm_name
         self.enable_llm_retry = bool(getattr(args, "enable_llm_retry", False))
+        # Full text of the last prompt sent to the LLM, shown in the UI.
+        self.last_llm_prompt = ""
         self.llm_provider = args.llm_provider
         self.llm_is_chat = args.llm_is_chat
         self.llm_thinking = getattr(args, "llm_thinking", False)
@@ -303,8 +305,13 @@ class ControlLoop:
         )
         print(f"Generated Prompt:\n{self.llm.render_prompt(prompt)}")
         self.action.notifications.clear()
+
+        def ask(text: str) -> str:
+            self.last_llm_prompt = self.llm.render_prompt(text)
+            return self.llm.run(text)
+
         result = run_llm_with_retry(
-            self.llm.run,
+            ask,
             prompt,
             self.action,
             retry=self.enable_llm_retry,
@@ -356,6 +363,7 @@ class ControlLoop:
 
         self.world_memory = WorldMemory()
         self.action.notifications.clear()
+        self.last_llm_prompt = ""
         self.prompt_generator.world_memory = self.world_memory
         self.action.world_memory = self.world_memory
         self.action.pending_memory_updates = []
