@@ -383,3 +383,39 @@ def test_the_retry_flag_is_a_command_line_option_that_defaults_off():
     assert 'getattr(args, "enable_llm_retry", False)' in (
         ROOT / "control_loop.py"
     ).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# "Never invent actions such as ..." hint
+
+
+def invented_action_hint(prompt: str) -> list[str]:
+    match = re.search(r"never invent actions such as ([^.\n]+)\.", prompt)
+    assert match, "the prompt lost its 'never invent actions such as ...' hint"
+    return re.split(r",\s*(?:or\s+)?|\s+or\s+", match.group(1).strip())
+
+
+@pytest.mark.parametrize("robot", ROBOTS)
+def test_the_invented_action_hint_never_names_a_declared_action(robot):
+    words = invented_action_hint(build_prompt(robot))
+    declared_words = {
+        token for action in declared_actions(robot) for token in action.split("_")
+    } | set(declared_actions(robot))
+
+    assert words
+    assert not set(words) & declared_words
+
+
+def test_the_invented_action_hint_differs_between_robots_with_different_actions():
+    hints = {robot: invented_action_hint(build_prompt(robot)) for robot in ROBOTS}
+    declared = {robot: set(declared_actions(robot)) for robot in ROBOTS}
+
+    for a in ROBOTS:
+        for b in ROBOTS:
+            if declared[a] != declared[b]:
+                # Every word kept for one robot but dropped for the other must
+                # come from an action only the other robot declares.
+                dropped = set(hints[a]) - set(hints[b])
+                other_only = declared[b] - declared[a]
+                tokens = {t for action in other_only for t in action.split("_")}
+                assert dropped <= tokens

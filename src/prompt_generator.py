@@ -7,6 +7,11 @@ from src.entity import Entity
 from src.world_memory import WorldMemory
 from tools.read_json import read_action_prompt
 
+# Verbs an LLM tends to invent as action names. Words that are, or are part of,
+# an action the robot declares are left out so the hint never contradicts the
+# robot's own action list.
+COMMONLY_INVENTED_ACTIONS = ("swap", "exchange", "move", "put", "pick", "place")
+
 
 class PromptGenerator:
     def __init__(
@@ -57,7 +62,8 @@ class PromptGenerator:
 
         planning_rules = (
             "Planning rules:\n"
-            "- Output only actions from the listed robot actions; never invent actions.\n"
+            "- Output only actions from the listed robot actions; never invent actions"
+            f"{self._invented_action_hint()}.\n"
             "- When a command first identifies a reference object on one support and then asks for the corresponding object elsewhere, choose the visible same-category instance at the requested location, not the reference instance on its support.\n"
             "- Resolve user words such as block/item/object to the best matching visible object names from Environment Description.\n"
             "- Resolve block as a raised cube, never a pad/mat. Resolve lid/cover/container to a visible cover; if its visual category is imperfect, prefer a large tan/brown rimmed or hollow object labeled breadbasket/plasticbox/pad over a small colored cube.\n"
@@ -100,6 +106,18 @@ class PromptGenerator:
         )
         prompt = "\n\n".join(section for section in prompt_sections if section)
         return prompt
+
+    def _invented_action_hint(self) -> str:
+        declared_words = set()
+        for action in self.robot_info["actions"]:
+            declared_words.add(action["name"])
+            declared_words.update(action["name"].split("_"))
+        words = [w for w in COMMONLY_INVENTED_ACTIONS if w not in declared_words]
+        if not words:
+            return ""
+        if len(words) == 1:
+            return f" such as {words[0]}"
+        return f" such as {', '.join(words[:-1])}, or {words[-1]}"
 
     def _action_rules(self) -> str:
         """Planning rules of the actions this robot declares, in declared order."""
