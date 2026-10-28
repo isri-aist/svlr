@@ -1402,7 +1402,7 @@ class SVLR:
                         every=timer,
                         lines=6,
                         max_lines=20,
-                        show_copy_button=True,
+                        buttons=["copy"],
                     )
                     gr.Markdown("### 🤖 Robot Control")
                     reset_session_button = gr.Button("Reset Session")
