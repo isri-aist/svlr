@@ -1,5 +1,6 @@
 import copy
 from actions.call_actions import call_robot_class
+from src.action_geometry import entity_footprint_center_xy
 from src.entity import Entity
 from src.perception import Perception
 from src.placement_geometry import entity_height_m
@@ -197,6 +198,21 @@ class ActionManager:
         planned_held = (
             self.world_memory.held_entity if self.world_memory.held_object else None
         )
+        # Anchor of an offset place without a destination: the held object's
+        # pre-pick position, remembered when it was held by an earlier command,
+        # observed now when a pick_up in this answer grasps it.
+        planned_held_anchor = (
+            self._offset_anchor(
+                planned_held,
+                getattr(
+                    self.world_memory.objects.get(self.world_memory.held_object),
+                    "previous_position_robot",
+                    None,
+                ),
+            )
+            if planned_held is not None
+            else None
+        )
 
         # Use sentence similarity to ensure that LLM output matches actions defined in robot_action.json and parameters defined by the VLM (environment_description_list)
         for llm_action in llm_output_action_list:
@@ -223,16 +239,22 @@ class ActionManager:
             if self.holds_between_prompts():
                 if action_name == "place":
                     destination = parameters[-1] if parameters else None
-                    if destination is None and "offset" in llm_action:
+                    if "offset" in llm_action:
+                        anchor = (
+                            self._offset_anchor(destination)
+                            if destination is not None
+                            else planned_held_anchor
+                        )
                         destination = self._offset_target(
-                            planned_held, llm_action["offset"]
+                            planned_held, anchor, llm_action["offset"]
                         )
                     parameters = [destination, planned_held]
-                    planned_held = None
+                    planned_held = planned_held_anchor = None
                 elif action_name == "pick_up" and parameters:
                     planned_held = parameters[0]
+                    planned_held_anchor = self._offset_anchor(planned_held)
                 elif action_name == "pick_and_place":
-                    planned_held = None
+                    planned_held = planned_held_anchor = None
 
             print(f"Formatted Action: {action_name}, Parameters: {parameters}")
             planned = {"action": action_name, "param": parameters}
@@ -547,12 +569,16 @@ class ActionManager:
         ):
             destination, held = parameters[0], parameters[1]
             if destination is not None and held is not None:
+                metadata = getattr(destination, "debug_metadata", None) or {}
+                symbolic = metadata.get("symbolic_position") or {}
                 self.pending_memory_updates.append(
                     {
                         "action": "place",
                         "object": held.name,
                         "destination": destination.name,
                         "destination_position": self._position_from_entity(destination),
+                        # An offset target is a point, not an object to remember.
+                        "destination_is_object": symbolic.get("source") != "offset",
                     }
                 )
 
@@ -593,6 +619,9 @@ class ActionManager:
                     pending_update["object"],
                     pending_update["destination"],
                     pending_update.get("destination_position"),
+                    destination_is_object=pending_update.get(
+                        "destination_is_object", True
+                    ),
                 )
 
         self.world_memory.record_completed_batch(completed_batch)
@@ -1619,15 +1648,41 @@ class ActionManager:
         }
         return entity
 
-    def _offset_target(self, held: Entity | None, offset: list) -> Optional[Entity]:
-        """Stand-in place target at the held object's pre-pick position + offset.
+    def _offset_anchor(
+        self, entity: Entity | None, position: list[float] | None = None
+    ) -> Optional[list[float]]:
+        """Centre xy of ``entity`` and z of the surface it rests on.
+
+        ``position`` is where it stood, e.g. a remembered pre-pick position;
+        without it, the observed footprint centre is used.
+        """
+        if entity is None:
+            return None
+        if position is None:
+            position = self._position_from_entity(entity)
+            centre = entity_footprint_center_xy(entity)
+            if position is not None and centre is not None:
+                position[:2] = centre
+        if position is None:
+            return None
+        x, y, z = (float(value) for value in position[:3])
+        # Positions are the object's top: it rests on its top minus its height.
+        height = entity_height_m(entity)
+        if height is not None:
+            z -= height
+        return [x, y, z]
+
+    def _offset_target(
+        self, held: Entity | None, anchor: list[float] | None, offset: list
+    ) -> Optional[Entity]:
+        """Stand-in place target at ``anchor`` + ``offset``, on the anchor's surface.
 
         Built like the free workspace position, so the place pipeline runs on it
-        unchanged. ``offset`` is a list of ``{direction, distance_cm}``.
+        unchanged and adds the held height above the surface. ``anchor`` comes
+        from ``_offset_anchor``; ``offset`` is a list of ``{direction,
+        distance_cm}``.
         """
         directions = getattr(self.robot_action_class, "home_view_directions_xy", None)
-        record = self.world_memory.objects.get(getattr(held, "name", None) or "")
-        anchor = getattr(record, "previous_position_robot", None)
         if (
             held is None
             or not directions
@@ -1635,12 +1690,7 @@ class ActionManager:
             or offset_problem(offset) is not None
         ):
             return None
-        x, y, z = (float(value) for value in anchor[:3])
-        # Positions are the object's top: it rested on its top minus its height.
-        # The place pipeline adds the held height back above this surface.
-        held_height = entity_height_m(held)
-        if held_height is not None:
-            z -= held_height
+        x, y, z = anchor
         for component in offset:
             unit_x, unit_y = directions[component["direction"]]
             distance_m = float(component["distance_cm"]) / 100.0
@@ -1661,7 +1711,7 @@ class ActionManager:
         entity.debug_metadata["symbolic_position"] = {
             "source": "offset",
             "object": held.name,
-            "anchor_robot_m": [float(value) for value in anchor[:3]],
+            "anchor_robot_m": list(anchor),
             "offset": offset,
         }
         return entity

@@ -18,7 +18,14 @@ from actions.call_actions import call_robot_class
 from src.action import ActionManager
 from src.action_retry import run_llm_with_retry
 from src.world_memory import WorldMemory
-from tests.golden_actions import PICK_POSITION, make_scenario
+from tests.golden_actions import (
+    PICK_HEIGHT_M,
+    PICK_POSITION,
+    PLACE_HEIGHT_M,
+    PLACE_POSITION,
+    make_entity,
+    make_scenario,
+)
 from tools.read_json import read_robot_json
 
 # The UR7e home-view directions in the robot base frame, worked out by hand
@@ -79,9 +86,9 @@ def put_it_down(manager, scene, direction, distance_cm):
 
 
 def release_waypoint(robot) -> list[float]:
-    """The commanded pose where the gripper opens to let go of the object."""
+    """The commanded pose where the gripper last opens to let go of the object."""
     commands = [command[0] for command in robot.robot_actions]
-    opening = next(
+    opening = max(
         index
         for index, command in enumerate(commands)
         if "pos_end_effector" not in command
@@ -243,3 +250,105 @@ def test_an_offset_on_an_action_other_than_place_is_refused(action):
     assert manager.robot_action_class.robot_actions == []
     assert len(manager.notifications) == 1
     assert "offset is only supported for place" in manager.notifications[0]
+
+
+# ---------------------------------------------------------------------------
+# Anchors
+
+
+def test_moving_an_object_that_is_not_held_anchors_at_its_observed_position():
+    # The pick object was moved 10 cm right by an earlier offset place, so world
+    # memory still holds its older pre-pick position. "Move it 5 cm left" must
+    # start from where it is observed now.
+    manager, scene = holding_the_pick_object("UR7e")
+    put_it_down(manager, scene, "right", 10)
+    manager.commit_completed_actions()
+    x, y, z = PICK_POSITION
+    picked_name = make_scenario()[0].name
+    observed = make_entity(picked_name, (x + 0.10, y, z), PICK_HEIGHT_M)
+
+    answer = [
+        {"action": "pick_up", "parameters": [observed.name]},
+        {"action": "place", "parameters": [], "offset": LEFT_5_CM},
+    ]
+    run_prompt(manager, answer, [observed, *scene])
+
+    release = release_waypoint(manager.robot_action_class)
+    assert manager.notifications == []
+    # 10 cm right then 5 cm left of the first pre-pick position, released at
+    # the same support height as before (see the support height test above).
+    assert release == pytest.approx([x + 0.05, y, 0.06], abs=1e-9)
+
+
+def test_an_offset_from_a_named_destination_anchors_at_its_centre_on_the_surface_below():
+    manager, _scene = holding_the_pick_object("UR7e")
+    x, y, z = PLACE_POSITION
+    destination = make_entity(make_scenario()[1].name, (x, y, z), PLACE_HEIGHT_M)
+    # Perception may report a point off the centre, e.g. a narrow grasp section;
+    # the footprint box (x +- 2 cm) still says where the centre is.
+    destination.robot_frame_pos[0] = x + 0.015
+    answer = [
+        {
+            "action": "place",
+            "parameters": [destination.name],
+            "offset": [{"direction": "left", "distance_cm": 10}],
+        }
+    ]
+
+    run_prompt(manager, answer, [destination])
+
+    release = release_waypoint(manager.robot_action_class)
+    assert manager.notifications == []
+    # The 2 cm tall destination has its top at z = 0.02, so it stands on z = 0.
+    # The 4 cm tall held object is released there: its top at 0.04, plus UR7e's
+    # 1 cm release clearance.
+    assert release == pytest.approx([x - 0.10, y, 0.05], abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("offset", "shift_xy"),
+    [
+        (
+            [
+                {"direction": "left", "distance_cm": 3},
+                {"direction": "forward", "distance_cm": 2},
+            ],
+            (-0.03, 0.02),
+        ),
+        (
+            [
+                {"direction": "left", "distance_cm": 5},
+                {"direction": "right", "distance_cm": 2},
+            ],
+            (-0.03, 0.0),
+        ),
+    ],
+    ids=["left and forward", "opposite directions"],
+)
+def test_offset_components_add_up(offset, shift_xy):
+    manager, scene = holding_the_pick_object("UR7e")
+
+    run_prompt(manager, offset_place_answer(offset), scene)
+
+    x, y = release_waypoint(manager.robot_action_class)[:2]
+    assert manager.notifications == []
+    assert x - PICK_POSITION[0] == pytest.approx(shift_xy[0], abs=1e-9)
+    assert y - PICK_POSITION[1] == pytest.approx(shift_xy[1], abs=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# The next prompt
+
+
+def test_a_completed_offset_place_adds_no_phantom_object_to_the_next_prompt():
+    manager, scene = holding_the_pick_object("UR7e")
+    put_it_down(manager, scene, "left", 5)
+    manager.commit_completed_actions()
+
+    memory = manager.world_memory.to_prompt_json(scene)
+
+    real_objects = sorted(entity.name for entity in make_scenario())
+    assert sorted(record["name"] for record in memory["objects"]) == real_objects
+    for record in memory["objects"]:
+        for relation in record.get("relations", []):
+            assert relation["target"] in real_objects

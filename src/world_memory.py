@@ -251,10 +251,16 @@ class WorldMemory:
         object_name: str,
         destination_name: str,
         destination_position: Optional[Position] = None,
+        destination_is_object: bool = True,
     ):
-        """Record that the held object was released on a destination."""
+        """Record that the held object was released on a destination.
+
+        A destination that is only a point (``destination_is_object=False``),
+        such as an offset target, gets no object record and no relation, so the
+        next prompt does not list it as an object.
+        """
         object_record = self.get_or_create(object_name)
-        destination_record = self.get_or_create(destination_name)
+        destination_name = destination_name.strip()
 
         if destination_position is not None:
             estimated_position = list(destination_position)
@@ -262,16 +268,18 @@ class WorldMemory:
             object_record.final_position_robot = estimated_position.copy()
         object_record.visible = True
 
-        relation = {"type": "placed_on_or_near", "target": destination_record.name}
-        if relation not in object_record.relations:
-            object_record.relations.append(relation)
+        if destination_is_object:
+            destination_name = self.get_or_create(destination_name).name
+            relation = {"type": "placed_on_or_near", "target": destination_name}
+            if relation not in object_record.relations:
+                object_record.relations.append(relation)
 
         self.held_object = None
         self.held_entity = None
         self.last_successful_action = {
             "action": "place",
             "object": object_record.name,
-            "destination": destination_record.name,
+            "destination": destination_name,
         }
         self._append_bounded(
             self.completed_action_history,

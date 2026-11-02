@@ -10,10 +10,28 @@ Example for "pick up the cup and put it on the red cube":
 
 Offsets for place:
 - To put the held object down at a distance from where it was picked up ("put it down 5 cm to the left"), output place with an empty parameters list and an "offset" key next to "parameters".
-- "offset" is a list with one object {"direction": ..., "distance_cm": ...}. direction is exactly one of "left", "right", "forward", "back", as seen in the camera image; forward means toward the top of the image. distance_cm is the distance as a number in centimetres; never convert it to metres.
+- To move an object that is not held by a distance ("move the cup 5 cm to the left"), output pick_up for the object and then place with an empty parameters list and an "offset", in that order. The distance is measured from where the object is now.
+- To put the held object at a distance from another object ("put it 10 cm to the left of the bowl"), output place with that object as the only parameter and an "offset". The distance is measured from the centre of that object.
+- "offset" is a list of objects {"direction": ..., "distance_cm": ...}; the distances add up. Use one object per direction the user names. direction is exactly one of "left", "right", "forward", "back", as seen in the camera image; forward means toward the top of the image. distance_cm is the distance as a positive number in centimetres; never convert it to metres.
 - Only place may have an "offset" key.
 
 Example for "put it down 5 cm to the left" while World memory JSON lists currently_holding:
 [
   {"action": "place", "parameters": [], "offset": [{"direction": "left", "distance_cm": 5}]}
+]
+
+Example for "move the cup 5 cm to the left" while currently_holding is absent:
+[
+  {"action": "pick_up", "parameters": ["cup"]},
+  {"action": "place", "parameters": [], "offset": [{"direction": "left", "distance_cm": 5}]}
+]
+
+Example for "put it 10 cm to the left of the bowl" while World memory JSON lists currently_holding:
+[
+  {"action": "place", "parameters": ["bowl"], "offset": [{"direction": "left", "distance_cm": 10}]}
+]
+
+Example for "put it down 3 cm to the left and 2 cm forward" while World memory JSON lists currently_holding:
+[
+  {"action": "place", "parameters": [], "offset": [{"direction": "left", "distance_cm": 3}, {"direction": "forward", "distance_cm": 2}]}
 ]
