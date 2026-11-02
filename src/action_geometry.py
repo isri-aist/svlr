@@ -109,6 +109,40 @@ def world_yaw_rotated_quaternion(quaternion_wxyz, yaw_delta_rad):
 
 
 # ---------------------------------------------------------------------------
+# Home-view directions
+
+
+def home_view_directions_xy(init_quaternion_wxyz, camera_rotation_wxyz):
+    """Robot-base xy unit vectors of the home-view directions.
+
+    The home view is the camera image at the home posture: ``init_quaternion``
+    is the TCP orientation there and ``camera_rotation`` the camera optical
+    frame in the TCP frame (the eye-in-hand calibration). Image right is the
+    optical +x axis and image down the optical +y axis, so ``forward`` (toward
+    the top of the image) is optical -y. The result does not depend on the
+    current wrist pose. ``None`` when a camera axis is (nearly) vertical and
+    has no direction on the table.
+    """
+    rotation = quat_wxyz_to_matrix(init_quaternion_wxyz) @ quat_wxyz_to_matrix(
+        camera_rotation_wxyz
+    )
+    right = rotation[:2, 0]
+    forward = -rotation[:2, 1]
+    right_norm = float(np.linalg.norm(right))
+    forward_norm = float(np.linalg.norm(forward))
+    if right_norm < 1e-6 or forward_norm < 1e-6:
+        return None
+    right = right / right_norm
+    forward = forward / forward_norm
+    return {
+        "right": right.tolist(),
+        "left": (-right).tolist(),
+        "forward": forward.tolist(),
+        "back": (-forward).tolist(),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Single-entity observation readers
 
 
@@ -233,9 +267,7 @@ def observed_support_plane_z(entity):
     if not isinstance(stats, dict):
         return None
     try:
-        value = float(
-            stats["grasp_affordance"]["surface_model"]["observation_z_q01_m"]
-        )
+        value = float(stats["grasp_affordance"]["surface_model"]["observation_z_q01_m"])
     except (KeyError, TypeError, ValueError):
         return None
     return value if np.isfinite(value) else None
@@ -753,9 +785,8 @@ def place_target_tcp_xyz(
                     target_plane - source_plane
                 )
             else:
-                target_pos[2] += (
-                    float(transient["tcp_from_object_bottom_z_m"])
-                    + float(affordance_place_clearance_m)
+                target_pos[2] += float(transient["tcp_from_object_bottom_z_m"]) + float(
+                    affordance_place_clearance_m
                 )
             return (
                 target_pos,
@@ -836,6 +867,7 @@ __all__ = [
     "entity_stats",
     "entity_yaw_period_rad",
     "entity_yaw_rad",
+    "home_view_directions_xy",
     "is_symbolic_object_pose",
     "maximum_observed_obstacle_top_z",
     "normalize_quat_wxyz",

@@ -89,11 +89,11 @@
     {
       "name": "place",
       "program": "UR7e_place",
-      "description": "Places the object the robot is currently holding (picked up earlier with pick_up) on or next to another object, then releases it. Only use it while the robot holds an object. Do not name the held object, only the destination.",
+      "description": "Places the object the robot is currently holding (picked up earlier with pick_up) on or next to another object, then releases it. Only use it while the robot holds an object. Do not name the held object, only the destination. To put the held object down at a distance from where it was picked up, give an empty parameters list and a top-level offset list of {direction, distance_cm}.",
       "parameters": [
         {
-          "type": "array of one string",
-          "description": "[destination object name]",
+          "type": "array of zero or one string",
+          "description": "[destination object name], or [] with an offset",
           "required": true
         }
       ]

@@ -7,3 +7,13 @@ Example for "pick up the cup and put it on the red cube":
   {"action": "pick_up", "parameters": ["cup"]},
   {"action": "place", "parameters": ["red cube"]}
 ]
+
+Offsets for place:
+- To put the held object down at a distance from where it was picked up ("put it down 5 cm to the left"), output place with an empty parameters list and an "offset" key next to "parameters".
+- "offset" is a list with one object {"direction": ..., "distance_cm": ...}. direction is exactly one of "left", "right", "forward", "back", as seen in the camera image; forward means toward the top of the image. distance_cm is the distance as a number in centimetres; never convert it to metres.
+- Only place may have an "offset" key.
+
+Example for "put it down 5 cm to the left" while World memory JSON lists currently_holding:
+[
+  {"action": "place", "parameters": [], "offset": [{"direction": "left", "distance_cm": 5}]}
+]

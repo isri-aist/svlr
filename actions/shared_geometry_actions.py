@@ -114,6 +114,17 @@ class SharedGeometryActions(RobotActions):
         # in a later prompt. Otherwise pick_up/place keep their legacy sequences.
         self.hold_after_pick_up = bool(robot_info.get("hold_after_pick_up", False))
 
+        # Base-frame xy of the directions in user commands ("left", "forward",
+        # ...), read in the home view. Computed once from the home pose and the
+        # camera calibration; ``None`` without an eye-in-hand camera.
+        self.home_view_directions_xy = None
+        camera_rotation = (robot_info.get("eye_in_hand") or {}).get("rotation")
+        if isinstance(camera_rotation, dict):
+            self.home_view_directions_xy = action_geometry.home_view_directions_xy(
+                self.init_quaternion,
+                [camera_rotation.get(axis, 0.0) for axis in ("w", "x", "y", "z")],
+            )
+
     def _parse_command_z_bounds(self, robot_info: dict):
         """``None`` means no clamping at all, not an unbounded range."""
         bounds = robot_info.get("command_z_bounds_m")

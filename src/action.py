@@ -186,6 +186,10 @@ class ActionManager:
             if self.holds_between_prompts():
                 if action_name == "place":
                     destination = parameters[-1] if parameters else None
+                    if destination is None and llm_action.get("offset"):
+                        destination = self._offset_target(
+                            planned_held, llm_action["offset"]
+                        )
                     parameters = [destination, planned_held]
                     planned_held = None
                 elif action_name == "pick_up" and parameters:
@@ -194,7 +198,10 @@ class ActionManager:
                     planned_held = None
 
             print(f"Formatted Action: {action_name}, Parameters: {parameters}")
-            action_list.append({"action": action_name, "param": parameters})
+            planned = {"action": action_name, "param": parameters}
+            if llm_action.get("offset"):
+                planned["offset"] = llm_action["offset"]
+            action_list.append(planned)
             self._remember_pending_action(action_name, parameters)
             self._apply_planned_action_effect(
                 action_name,
@@ -227,7 +234,16 @@ class ActionManager:
             else:
                 param = executable_action["param"]
 
+            queued_before = len(self.robot_action_class.robot_actions)
             self.robot_action_class.add_actions(executable_action["action"], *param)
+            if executable_action.get("offset"):
+                # Dry-run trace: nothing has moved yet when this is printed.
+                for command in self.robot_action_class.robot_actions[queued_before:]:
+                    for step in command or []:
+                        pose = step.get("pos_end_effector")
+                        if pose is not None:
+                            xyz = ", ".join(f"{float(value):.4f}" for value in pose[:3])
+                            print(f"[offset place] commanded xyz: [{xyz}]")
 
         # Robot-specific terminal motions belong to the complete LLM batch,
         # not to every high-level primitive. For Panda this appends one go_init
@@ -1557,6 +1573,52 @@ class ActionManager:
         }
         return entity
 
+    def _offset_target(self, held: Entity | None, offset: list) -> Optional[Entity]:
+        """Stand-in place target at the held object's pre-pick position + offset.
+
+        Built like the free workspace position, so the place pipeline runs on it
+        unchanged. ``offset`` is a list of ``{direction, distance_cm}``.
+        """
+        directions = getattr(self.robot_action_class, "home_view_directions_xy", None)
+        record = self.world_memory.objects.get(getattr(held, "name", None) or "")
+        anchor = getattr(record, "previous_position_robot", None)
+        if held is None or not directions or anchor is None:
+            return None
+        x, y, z = (float(value) for value in anchor[:3])
+        # Positions are the object's top: it rested on its top minus its height.
+        # The place pipeline adds the held height back above this surface.
+        held_height = entity_height_m(held)
+        if held_height is not None:
+            z -= held_height
+        try:
+            for component in offset:
+                unit_x, unit_y = directions[component["direction"]]
+                distance_m = float(component["distance_cm"]) / 100.0
+                x += unit_x * distance_m
+                y += unit_y * distance_m
+        except (KeyError, TypeError, ValueError):
+            # Unusable offset: an unresolved destination, i.e. a refusal.
+            return None
+
+        entity = Entity(
+            "offset position",
+            None,
+            base_name="symbolic_position",
+            source_name="offset position",
+        )
+        entity.robot_frame_pos = [x, y, z]
+        entity.camera_frame_pos = list(entity.robot_frame_pos)
+        entity.pixel_pos = None
+        entity.found = True
+        entity.is_symbolic_position = True
+        entity.debug_metadata["symbolic_position"] = {
+            "source": "offset",
+            "object": held.name,
+            "anchor_robot_m": [float(value) for value in anchor[:3]],
+            "offset": offset,
+        }
+        return entity
+
     @staticmethod
     def _parse_group_center_text(
         target_norm: str,
@@ -1810,11 +1872,13 @@ def parse_action_text(action_text: str):
             parameters = [parameters]
         elif not isinstance(parameters, list):
             parameters = []
-        action_list.append(
-            {
-                "action": action_name,
-                "param": [p.strip() for p in parameters if isinstance(p, str)],
-            }
-        )
+        parsed = {
+            "action": action_name,
+            "param": [p.strip() for p in parameters if isinstance(p, str)],
+        }
+        # Top-level, so every parameter string stays an object name.
+        if "offset" in entry:
+            parsed["offset"] = entry["offset"]
+        action_list.append(parsed)
 
     return action_list
