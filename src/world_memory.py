@@ -60,6 +60,10 @@ class WorldMemory:
         # longer where it was observed.
         self.held_object: Optional[str] = None
         self.held_entity: Optional[object] = None
+        # The object of the last completed offset place and the home-view
+        # direction words of its displacement, e.g. {"object": "cup",
+        # "directions": ["left"]}, for "a bit more". Never a distance.
+        self.last_offset: Optional[Dict[str, object]] = None
 
     # ------------------------------------------------------------------
     # Observation updates
@@ -252,12 +256,14 @@ class WorldMemory:
         destination_name: str,
         destination_position: Optional[Position] = None,
         destination_is_object: bool = True,
+        offset_directions: Optional[List[str]] = None,
     ):
         """Record that the held object was released on a destination.
 
         A destination that is only a point (``destination_is_object=False``),
         such as an offset target, gets no object record and no relation, so the
-        next prompt does not list it as an object.
+        next prompt does not list it as an object. ``offset_directions`` are the
+        direction words of an offset place; they become the last offset.
         """
         object_record = self.get_or_create(object_name)
         destination_name = destination_name.strip()
@@ -273,6 +279,13 @@ class WorldMemory:
             relation = {"type": "placed_on_or_near", "target": destination_name}
             if relation not in object_record.relations:
                 object_record.relations.append(relation)
+
+        if offset_directions is not None:
+            self.last_offset = (
+                {"object": object_record.name, "directions": list(offset_directions)}
+                if offset_directions
+                else None
+            )
 
         self.held_object = None
         self.held_entity = None
@@ -452,6 +465,8 @@ class WorldMemory:
             # Only present while the gripper holds something, so prompts of
             # robots that never hold an object between commands are unchanged.
             prompt_json["currently_holding"] = self.held_object
+        if self.last_offset:
+            prompt_json["last_offset"] = dict(self.last_offset)
         return prompt_json
 
     def to_prompt(

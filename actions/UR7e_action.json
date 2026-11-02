@@ -24,6 +24,7 @@
   "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
   "high_z_m": 0.58,
+  "default_offset_cm": 5,
   "obstacle_clearance_m": {
     "left_right": 0.025,
     "forward_back": 0.025

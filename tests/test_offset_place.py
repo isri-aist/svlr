@@ -659,3 +659,97 @@ def test_an_offset_too_close_to_its_own_destination_is_refused():
     run_prompt(manager, answer, [destination])
 
     assert_refused(manager, f"too close to '{destination.name}'")
+
+
+# ---------------------------------------------------------------------------
+# "A bit" and "a bit more"
+
+# The LLM writes a vague amount as "default"; Python reads default_offset_cm.
+A_BIT_LEFT = [{"direction": "left", "distance_cm": "default"}]
+
+
+@pytest.mark.parametrize(
+    ("configured_cm", "expected_shift_m"),
+    [(None, 0.05), (3, 0.03)],
+    ids=["UR7e config", "edited config"],
+)
+def test_a_bit_moves_the_default_distance_from_the_robot_config(
+    configured_cm, expected_shift_m
+):
+    manager, scene = holding_the_pick_object("UR7e")
+    if configured_cm is not None:
+        manager.robot_info["default_offset_cm"] = configured_cm
+
+    run_prompt(manager, offset_place_answer(A_BIT_LEFT), scene)
+
+    assert manager.notifications == []
+    x = release_waypoint(manager.robot_action_class)[0]
+    assert PICK_POSITION[0] - x == pytest.approx(expected_shift_m, abs=1e-9)
+
+
+def test_a_completed_offset_place_shows_its_directions_and_object_in_the_next_prompt():
+    manager, scene = holding_the_pick_object("UR7e")
+    left_and_forward = [
+        {"direction": "left", "distance_cm": 3},
+        {"direction": "forward", "distance_cm": 2},
+    ]
+    run_prompt(manager, offset_place_answer(left_and_forward), scene)
+    manager.commit_completed_actions()
+
+    memory = manager.world_memory.to_prompt_json(scene)
+
+    # Direction words and the object only: no distance, no coordinates.
+    assert memory["last_offset"] == {
+        "object": make_scenario()[0].name,
+        "directions": ["left", "forward"],
+    }
+
+
+def a_bit_more(distance_cm="default") -> list[dict]:
+    """The offset of "a bit more": the direction of the last offset again."""
+    return [{"direction": "same", "distance_cm": distance_cm}]
+
+
+@pytest.mark.parametrize(
+    ("distance_cm", "expected_shift_m"),
+    [("default", 0.10), (2, 0.07)],
+    ids=["a bit more", "2 cm more"],
+)
+def test_a_bit_more_moves_the_last_moved_object_again_in_the_same_direction(
+    distance_cm, expected_shift_m
+):
+    manager, scene = holding_the_pick_object("UR7e")
+    put_it_down(manager, scene, "left", 5)
+    manager.commit_completed_actions()
+    # Observed again where it was put down, with its top at z = 0.05.
+    x, y, z = PICK_POSITION
+    moved = make_entity(make_scenario()[0].name, (x - 0.05, y, z), PICK_HEIGHT_M)
+    look_from_home(manager, [entity_box(entity) for entity in (moved, *scene)])
+    answer = [
+        {"action": "pick_up", "parameters": [moved.name]},
+        {"action": "place", "parameters": [], "offset": a_bit_more(distance_cm)},
+    ]
+
+    run_prompt(manager, answer, [moved, *scene])
+
+    assert manager.notifications == []
+    # Released on the same support, z = 0.01, as the first time: the object's
+    # top at 0.05 plus the 1 cm release clearance. World memory remembered the
+    # first target at z = 0.01, the support and not the top; anchoring on that
+    # would release 4 cm too low.
+    release = release_waypoint(manager.robot_action_class)
+    assert release == pytest.approx([x - expected_shift_m, y, 0.06], abs=1e-9)
+
+
+def test_a_bit_more_without_a_previous_offset_is_refused():
+    manager = make_manager("UR7e")
+    pick, place = make_scenario()
+    look_from_home(manager, [entity_box(pick), entity_box(place)])
+    answer = [
+        {"action": "pick_up", "parameters": [pick.name]},
+        {"action": "place", "parameters": [], "offset": a_bit_more()},
+    ]
+
+    run_prompt(manager, answer, [pick, place])
+
+    assert_refused(manager, "no previous offset direction; say which direction")

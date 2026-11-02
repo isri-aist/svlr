@@ -35,6 +35,11 @@ from src.world_memory import WorldMemory
 # Directions of an offset, as seen in the home view.
 OFFSET_DIRECTIONS = ("left", "right", "forward", "back")
 
+# distance_cm of a vague amount ("a bit"): default_offset_cm of the robot config.
+DEFAULT_DISTANCE = "default"
+# direction of "a bit more": the direction of the last offset, from world memory.
+SAME_DIRECTION = "same"
+
 # Workspace for robot configs without workspace_bounds_m: the RMBench table.
 DEFAULT_WORKSPACE_BOUNDS_M = {"x": (-0.32, 0.32), "y": (-0.28, 0.10)}
 
@@ -55,23 +60,27 @@ def offset_problem(offset) -> Optional[str]:
                 "distance_cm"
             )
         direction = component.get("direction")
-        if direction not in OFFSET_DIRECTIONS:
+        if direction not in (*OFFSET_DIRECTIONS, SAME_DIRECTION):
             return (
                 f"unknown offset direction {direction!r}; "
-                f"use one of {', '.join(OFFSET_DIRECTIONS)}"
+                f"use one of {', '.join((*OFFSET_DIRECTIONS, SAME_DIRECTION))}"
             )
         distance = component.get("distance_cm")
-        if (
-            isinstance(distance, bool)
-            or not isinstance(distance, (int, float))
-            or not math.isfinite(distance)
-            or distance <= 0
-        ):
+        if distance != DEFAULT_DISTANCE and not _positive_number(distance):
             return (
-                "offset distance_cm must be a positive number of centimetres, "
-                f"got {distance!r}"
+                "offset distance_cm must be a positive number of centimetres "
+                f'or "{DEFAULT_DISTANCE}", got {distance!r}'
             )
     return None
+
+
+def _positive_number(value) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value > 0
+    )
 
 
 class ActionManager:
@@ -230,6 +239,7 @@ class ActionManager:
         # Use sentence similarity to ensure that LLM output matches actions defined in robot_action.json and parameters defined by the VLM (environment_description_list)
         for llm_action in llm_output_action_list:
             parameters = []  # List of Entity objects corresponding to the parameters
+            offset_refusal = None
             action_name = self.most_similar(
                 target=llm_action["action"],
                 compare_list=self.robot_actions_name,
@@ -258,9 +268,10 @@ class ActionManager:
                             if destination is not None
                             else planned_held_anchor
                         )
-                        destination = self._offset_target(
-                            planned_held, anchor, llm_action["offset"]
+                        offset, offset_refusal = self._resolve_offset(
+                            llm_action["offset"]
                         )
+                        destination = self._offset_target(planned_held, anchor, offset)
                     parameters = [destination, planned_held]
                     planned_held = planned_held_anchor = None
                 elif action_name == "pick_up" and parameters:
@@ -273,6 +284,8 @@ class ActionManager:
             planned = {"action": action_name, "param": parameters}
             if "offset" in llm_action:
                 planned["offset"] = llm_action["offset"]
+                if offset_refusal:
+                    planned["offset_refusal"] = offset_refusal
             action_list.append(planned)
             self._remember_pending_action(action_name, parameters)
             self._apply_planned_action_effect(
@@ -389,6 +402,8 @@ class ActionManager:
                 )
                 if malformed_offset:
                     errors.append(f"step {idx}: {malformed_offset}")
+                elif executable_action.get("offset_refusal"):
+                    errors.append(f"step {idx}: {executable_action['offset_refusal']}")
                 elif destination is None:
                     errors.append(f"step {idx}: place has an unresolved destination")
                 elif not holding_name:
@@ -538,6 +553,22 @@ class ActionManager:
         return errors
 
     @staticmethod
+    def _offset_direction_words(offset: list) -> list[str]:
+        """Home-view direction words of the net displacement of ``offset``."""
+        right = forward = 0.0
+        for component in offset:
+            distance = float(component["distance_cm"])
+            direction = component["direction"]
+            right += {"right": distance, "left": -distance}.get(direction, 0.0)
+            forward += {"forward": distance, "back": -distance}.get(direction, 0.0)
+        words = []
+        if abs(right) > 1e-9:
+            words.append("right" if right > 0.0 else "left")
+        if abs(forward) > 1e-9:
+            words.append("forward" if forward > 0.0 else "back")
+        return words
+
+    @staticmethod
     def _is_offset_target(entity: Entity | None) -> bool:
         metadata = getattr(entity, "debug_metadata", None) or {}
         symbolic = metadata.get("symbolic_position") or {}
@@ -604,6 +635,7 @@ class ActionManager:
             if destination is not None and held is not None:
                 metadata = getattr(destination, "debug_metadata", None) or {}
                 symbolic = metadata.get("symbolic_position") or {}
+                is_offset = symbolic.get("source") == "offset"
                 self.pending_memory_updates.append(
                     {
                         "action": "place",
@@ -611,7 +643,12 @@ class ActionManager:
                         "destination": destination.name,
                         "destination_position": self._position_from_entity(destination),
                         # An offset target is a point, not an object to remember.
-                        "destination_is_object": symbolic.get("source") != "offset",
+                        "destination_is_object": not is_offset,
+                        "offset_directions": (
+                            self._offset_direction_words(symbolic["offset"])
+                            if is_offset
+                            else None
+                        ),
                     }
                 )
 
@@ -655,6 +692,7 @@ class ActionManager:
                     destination_is_object=pending_update.get(
                         "destination_is_object", True
                     ),
+                    offset_directions=pending_update.get("offset_directions"),
                 )
 
         self.world_memory.record_completed_batch(completed_batch)
@@ -1892,6 +1930,37 @@ class ActionManager:
         if height is not None:
             z -= height
         return [x, y, z]
+
+    def _resolve_offset(self, offset) -> tuple[Optional[list], Optional[str]]:
+        """``offset`` in home-view directions and centimetres, and why it cannot be.
+
+        A ``"default"`` distance becomes ``default_offset_cm`` of the robot
+        config. The ``"same"`` direction becomes the directions of the last
+        offset in world memory, sharing the distance so that it is the length
+        of the move. A malformed ``offset`` is returned as it is, for the plan
+        check to report.
+        """
+        if offset_problem(offset) is not None:
+            return offset, None
+        resolved = []
+        for component in offset:
+            distance = component["distance_cm"]
+            if distance == DEFAULT_DISTANCE:
+                distance = self.robot_info.get("default_offset_cm")
+                if not _positive_number(distance):
+                    return None, "no default_offset_cm in the robot config; say how far"
+            directions = [component["direction"]]
+            if directions == [SAME_DIRECTION]:
+                last_offset = self.world_memory.last_offset or {}
+                directions = list(last_offset.get("directions") or [])
+                if not directions:
+                    return None, "no previous offset direction; say which direction"
+            share = float(distance) / math.sqrt(len(directions))
+            resolved.extend(
+                {"direction": direction, "distance_cm": share}
+                for direction in directions
+            )
+        return resolved, None
 
     def _offset_target(
         self, held: Entity | None, anchor: list[float] | None, offset: list
