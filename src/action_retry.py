@@ -31,10 +31,10 @@ def run_llm_with_retry(
     With ``retry=False`` the LLM is asked once; an unusable answer is reported
     and not executed.
 
-    Unusable means invalid JSON or an action the robot does not offer. Every
-    problem is reported through ``action_manager.notify`` so the operator sees it
-    in the UI. A second unusable answer is not executed: guessing on a real arm is
-    worse than stopping.
+    Unusable means invalid JSON (including a malformed offset) or an action the
+    robot does not offer. Every problem is reported through
+    ``action_manager.notify`` so the operator sees it in the UI. A second unusable
+    answer is not executed: guessing on a real arm is worse than stopping.
     """
     output = ask(prompt)
     problem = _problem(output, action_manager)

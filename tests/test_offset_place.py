@@ -16,8 +16,10 @@ import pytest
 
 from actions.call_actions import call_robot_class
 from src.action import ActionManager
+from src.action_retry import run_llm_with_retry
 from src.world_memory import WorldMemory
 from tests.golden_actions import PICK_POSITION, make_scenario
+from tools.read_json import read_robot_json
 
 # The UR7e home-view directions in the robot base frame, worked out by hand
 # from UR7e_action.json: the init_pose quaternion is a half turn about base y
@@ -123,3 +125,121 @@ def test_an_offset_place_logs_its_commanded_xyz_before_any_motion(capsys):
         line for line in capsys.readouterr().out.splitlines() if "offset place" in line
     ]
     assert any("[0.2500, 0.1000, 0.0600]" in line for line in logged)
+
+
+# ---------------------------------------------------------------------------
+# Malformed offsets
+
+LEFT_5_CM = [{"direction": "left", "distance_cm": 5}]
+
+# A malformed offset and a word its problem description must contain.
+MALFORMED_OFFSETS = {
+    "unknown direction": ([{"direction": "north", "distance_cm": 5}], "north"),
+    "missing distance": ([{"direction": "left"}], "distance_cm"),
+    "zero distance": ([{"direction": "left", "distance_cm": 0}], "distance_cm"),
+    "negative distance": ([{"direction": "left", "distance_cm": -5}], "distance_cm"),
+    "not a list": ({"direction": "left", "distance_cm": 5}, "list"),
+    "component not an object": (["left 5 cm"], "object"),
+}
+
+
+def offset_place_answer(offset) -> list[dict]:
+    return [{"action": "place", "parameters": [], "offset": offset}]
+
+
+@pytest.mark.parametrize(
+    ("offset", "reason"), MALFORMED_OFFSETS.values(), ids=MALFORMED_OFFSETS.keys()
+)
+def test_a_malformed_offset_is_refused_with_its_specific_problem(offset, reason):
+    manager, scene = holding_the_pick_object("UR7e")
+
+    run_prompt(manager, offset_place_answer(offset), scene)
+
+    assert manager.robot_action_class.robot_actions == []
+    assert len(manager.notifications) == 1
+    assert "offset" in manager.notifications[0]
+    assert reason in manager.notifications[0]
+    assert "unresolved destination" not in manager.notifications[0]
+
+
+class ScriptedLLM:
+    """Answers each prompt with the next scripted answer."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.prompts = []
+
+    def __call__(self, prompt):
+        self.prompts.append(prompt)
+        return self.answers.pop(0)
+
+
+# The retry happens before ActionManager.run sees the answer, so
+# run_llm_with_retry is the only place where it can be observed.
+@pytest.mark.parametrize(
+    ("offset", "reason"), MALFORMED_OFFSETS.values(), ids=MALFORMED_OFFSETS.keys()
+)
+def test_with_retry_off_a_malformed_offset_is_reported_and_not_executed(offset, reason):
+    manager = make_manager("UR7e")
+    ask = ScriptedLLM(json.dumps(offset_place_answer(offset)))
+
+    result = run_llm_with_retry(ask, "PROMPT", manager, retry=False)
+
+    assert len(ask.prompts) == 1
+    assert not result.executable
+    assert len(manager.notifications) == 1
+    assert "offset" in manager.notifications[0]
+    assert reason in manager.notifications[0]
+
+
+@pytest.mark.parametrize(
+    ("offset", "reason"), MALFORMED_OFFSETS.values(), ids=MALFORMED_OFFSETS.keys()
+)
+def test_with_retry_on_a_malformed_offset_is_asked_again_once(offset, reason):
+    manager = make_manager("UR7e")
+    fixed = json.dumps(offset_place_answer(LEFT_5_CM))
+    ask = ScriptedLLM(json.dumps(offset_place_answer(offset)), fixed)
+
+    result = run_llm_with_retry(ask, "PROMPT", manager, retry=True)
+
+    assert len(ask.prompts) == 2
+    assert "PROMPT" in ask.prompts[1]
+    assert reason in ask.prompts[1]
+    assert result.executable
+    assert result.output == fixed
+    assert len(manager.notifications) == 1
+    assert reason in manager.notifications[0]
+
+
+def test_a_second_malformed_offset_is_neither_executed_nor_asked_again():
+    manager = make_manager("UR7e")
+    malformed, _reason = MALFORMED_OFFSETS["unknown direction"]
+    answer = json.dumps(offset_place_answer(malformed))
+    ask = ScriptedLLM(answer, answer)
+
+    result = run_llm_with_retry(ask, "PROMPT", manager, retry=True)
+
+    assert len(ask.prompts) == 2
+    assert not result.executable
+
+
+# ---------------------------------------------------------------------------
+# Offsets on other actions
+
+
+def actions_other_than_place(robot: str) -> list[str]:
+    actions = [action["name"] for action in read_robot_json(robot)["actions"]]
+    return [name for name in actions if name != "place"]
+
+
+@pytest.mark.parametrize("action", actions_other_than_place("UR7e"))
+def test_an_offset_on_an_action_other_than_place_is_refused(action):
+    manager = make_manager("UR7e")
+    pick, place = make_scenario()
+    answer = [{"action": action, "parameters": [pick.name], "offset": LEFT_5_CM}]
+
+    run_prompt(manager, answer, [pick, place])
+
+    assert manager.robot_action_class.robot_actions == []
+    assert len(manager.notifications) == 1
+    assert "offset is only supported for place" in manager.notifications[0]

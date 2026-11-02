@@ -26,6 +26,39 @@ from typing import List, Optional
 from src.grasp_check import EMPTY, read_grasp, width_text
 from src.world_memory import WorldMemory
 
+# Directions of an offset, as seen in the home view.
+OFFSET_DIRECTIONS = ("left", "right", "forward", "back")
+
+
+def offset_problem(offset) -> Optional[str]:
+    """Why an LLM ``offset`` value is malformed, or None when it is usable."""
+    if not isinstance(offset, list) or not offset:
+        return 'offset must be a non-empty list of {"direction", "distance_cm"} objects'
+    for component in offset:
+        if not isinstance(component, dict):
+            return (
+                "each offset component must be an object with direction and "
+                "distance_cm"
+            )
+        direction = component.get("direction")
+        if direction not in OFFSET_DIRECTIONS:
+            return (
+                f"unknown offset direction {direction!r}; "
+                f"use one of {', '.join(OFFSET_DIRECTIONS)}"
+            )
+        distance = component.get("distance_cm")
+        if (
+            isinstance(distance, bool)
+            or not isinstance(distance, (int, float))
+            or not math.isfinite(distance)
+            or distance <= 0
+        ):
+            return (
+                "offset distance_cm must be a positive number of centimetres, "
+                f"got {distance!r}"
+            )
+    return None
+
 
 class ActionManager:
     def __init__(
@@ -116,6 +149,10 @@ class ActionManager:
         for index, entry in enumerate(parsed, start=1):
             if not isinstance(entry, dict) or not isinstance(entry.get("action"), str):
                 return f'item {index} is not an object with an "action" string'
+            if "offset" in entry:
+                malformed_offset = offset_problem(entry["offset"])
+                if malformed_offset:
+                    return f"item {index} has a malformed offset: {malformed_offset}"
         return None
 
     def unavailable_actions(self, action_text: str) -> list[str]:
@@ -186,7 +223,7 @@ class ActionManager:
             if self.holds_between_prompts():
                 if action_name == "place":
                     destination = parameters[-1] if parameters else None
-                    if destination is None and llm_action.get("offset"):
+                    if destination is None and "offset" in llm_action:
                         destination = self._offset_target(
                             planned_held, llm_action["offset"]
                         )
@@ -199,7 +236,7 @@ class ActionManager:
 
             print(f"Formatted Action: {action_name}, Parameters: {parameters}")
             planned = {"action": action_name, "param": parameters}
-            if llm_action.get("offset"):
+            if "offset" in llm_action:
                 planned["offset"] = llm_action["offset"]
             action_list.append(planned)
             self._remember_pending_action(action_name, parameters)
@@ -296,11 +333,20 @@ class ActionManager:
             if action_name not in self.robot_actions_name:
                 errors.append(f"step {idx}: unknown action '{action_name}'")
                 continue
+            if "offset" in executable_action and action_name != "place":
+                errors.append(f"step {idx}: offset is only supported for place")
 
             if holds and action_name == "place":
                 destination = params[0] if params else None
                 held = params[1] if params and len(params) > 1 else None
-                if destination is None:
+                malformed_offset = (
+                    offset_problem(executable_action["offset"])
+                    if "offset" in executable_action
+                    else None
+                )
+                if malformed_offset:
+                    errors.append(f"step {idx}: {malformed_offset}")
+                elif destination is None:
                     errors.append(f"step {idx}: place has an unresolved destination")
                 elif not holding_name:
                     errors.append(
@@ -1582,7 +1628,12 @@ class ActionManager:
         directions = getattr(self.robot_action_class, "home_view_directions_xy", None)
         record = self.world_memory.objects.get(getattr(held, "name", None) or "")
         anchor = getattr(record, "previous_position_robot", None)
-        if held is None or not directions or anchor is None:
+        if (
+            held is None
+            or not directions
+            or anchor is None
+            or offset_problem(offset) is not None
+        ):
             return None
         x, y, z = (float(value) for value in anchor[:3])
         # Positions are the object's top: it rested on its top minus its height.
@@ -1590,15 +1641,11 @@ class ActionManager:
         held_height = entity_height_m(held)
         if held_height is not None:
             z -= held_height
-        try:
-            for component in offset:
-                unit_x, unit_y = directions[component["direction"]]
-                distance_m = float(component["distance_cm"]) / 100.0
-                x += unit_x * distance_m
-                y += unit_y * distance_m
-        except (KeyError, TypeError, ValueError):
-            # Unusable offset: an unresolved destination, i.e. a refusal.
-            return None
+        for component in offset:
+            unit_x, unit_y = directions[component["direction"]]
+            distance_m = float(component["distance_cm"]) / 100.0
+            x += unit_x * distance_m
+            y += unit_y * distance_m
 
         entity = Entity(
             "offset position",
