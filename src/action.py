@@ -1,6 +1,11 @@
 import copy
 from actions.call_actions import call_robot_class
-from src.action_geometry import entity_footprint_center_xy
+from src.action_geometry import (
+    entity_footprint_center_xy,
+    home_view_box,
+    home_view_box_points,
+    xy_footprint_extent,
+)
 from src.entity import Entity
 from src.perception import Perception
 from src.placement_geometry import entity_height_m
@@ -29,6 +34,14 @@ from src.world_memory import WorldMemory
 
 # Directions of an offset, as seen in the home view.
 OFFSET_DIRECTIONS = ("left", "right", "forward", "back")
+
+# Workspace for robot configs without workspace_bounds_m: the RMBench table.
+DEFAULT_WORKSPACE_BOUNDS_M = {"x": (-0.32, 0.32), "y": (-0.28, 0.10)}
+
+# How far the measured TCP pose may be from init_pose for the camera image to
+# still count as the home view.
+HOME_VIEW_POSITION_TOLERANCE_M = 0.01
+HOME_VIEW_ANGLE_TOLERANCE_RAD = 0.05
 
 
 def offset_problem(offset) -> Optional[str]:
@@ -273,7 +286,9 @@ class ActionManager:
             self.robot_action_class.reset_actions()
             return
 
-        plan_errors = self._validate_executable_plan(action_list)
+        plan_errors = self._validate_executable_plan(
+            action_list, scene=environment_description_list
+        )
         if plan_errors:
             print("Rejected impossible robot action plan:")
             for error in plan_errors:
@@ -342,7 +357,13 @@ class ActionManager:
             if params and getattr(params[0], "name", None) in relevant_names:
                 params[0].orientation_manipulation_relevant = True
 
-    def _validate_executable_plan(self, action_list: list[dict]) -> list[str]:
+    def _validate_executable_plan(
+        self, action_list: list[dict], scene: Optional[List[Entity]] = None
+    ) -> list[str]:
+        """Why the plan cannot run, one message per problem; empty when it can.
+
+        ``scene`` is what perception reported, for the offset target checks.
+        """
         errors = []
         holds = self.holds_between_prompts()
         if holds and any(item.get("action") == "place" for item in action_list):
@@ -394,6 +415,12 @@ class ActionManager:
                         validation_error = validator(held, destination)
                         if validation_error:
                             errors.append(f"step {idx}: {validation_error}")
+                    if self._is_offset_target(destination):
+                        unsafe = self._offset_target_problem(
+                            destination, held, scene or []
+                        )
+                        if unsafe:
+                            errors.append(f"step {idx}: {unsafe}")
                 holding_name = None
                 continue
 
@@ -509,6 +536,12 @@ class ActionManager:
             current_slots[pick_name] = destination_name
 
         return errors
+
+    @staticmethod
+    def _is_offset_target(entity: Entity | None) -> bool:
+        metadata = getattr(entity, "debug_metadata", None) or {}
+        symbolic = metadata.get("symbolic_position") or {}
+        return symbolic.get("source") == "offset"
 
     def _remember_pending_action(self, action_name: str, parameters):
         if action_name == "pick_and_place" and parameters and len(parameters) >= 2:
@@ -1595,12 +1628,10 @@ class ActionManager:
         if not observed:
             return None
 
-        bounds = self.robot_info.get("workspace_bounds_m", {})
-        try:
-            x_min, x_max = [float(value) for value in bounds.get("x", [-0.32, 0.32])]
-            y_min, y_max = [float(value) for value in bounds.get("y", [-0.28, 0.10])]
-        except (TypeError, ValueError):
+        workspace = self._workspace_bounds()
+        if workspace is None:
             return None
+        (x_min, x_max), (y_min, y_max) = workspace
         centroid_x = sum(item[0] for item in observed) / len(observed)
         centroid_y = sum(item[1] for item in observed) / len(observed)
         # ``clearance`` below already subtracts each observed object's radius.
@@ -1647,6 +1678,196 @@ class ActionManager:
             "workspace_bounds_m": {"x": [x_min, x_max], "y": [y_min, y_max]},
         }
         return entity
+
+    def _workspace_bounds(self):
+        """``((x_min, x_max), (y_min, y_max))`` in the base frame, None if malformed.
+
+        From ``workspace_bounds_m`` in the robot config, else the defaults.
+        """
+        bounds = self.robot_info.get("workspace_bounds_m", {})
+        default = DEFAULT_WORKSPACE_BOUNDS_M
+        try:
+            x_min, x_max = (float(value) for value in bounds.get("x", default["x"]))
+            y_min, y_max = (float(value) for value in bounds.get("y", default["y"]))
+        except (TypeError, ValueError):
+            return None
+        return (x_min, x_max), (y_min, y_max)
+
+    def _offset_target_problem(
+        self, target: Entity, held: Entity, scene: List[Entity]
+    ) -> Optional[str]:
+        """Why the stand-in ``target`` of an offset place is unsafe, or None."""
+        x, y = (float(value) for value in target.robot_frame_pos[:2])
+        workspace = self._workspace_bounds()
+        if workspace is None:
+            return "workspace_bounds_m in the robot config is malformed"
+        (x_min, x_max), (y_min, y_max) = workspace
+        if not (x_min <= x <= x_max and y_min <= y <= y_max):
+            return (
+                f"offset target ({x:.3f}, {y:.3f}) m is outside the workspace "
+                f"x [{x_min:g}, {x_max:g}], y [{y_min:g}, {y_max:g}]"
+            )
+        overlap = self._offset_target_overlap_problem(target, held, scene)
+        return overlap or self._offset_target_depth_problem(target, held, scene)
+
+    @staticmethod
+    def _held_footprint_at(target: Entity, held: Entity):
+        """Centre xy and xy extent of ``held`` set down at ``target``."""
+        centre = [float(value) for value in target.robot_frame_pos[:2]]
+        extent = xy_footprint_extent(held)
+        if extent is None:
+            # No observed footprint: the target point itself.
+            extent = [0.0, 0.0]
+        return centre, extent
+
+    def _offset_target_overlap_problem(
+        self, target: Entity, held: Entity, scene: List[Entity]
+    ) -> Optional[str]:
+        """Which object the held footprint at ``target`` comes too close to, if any.
+
+        Footprint boxes are compared along the home-view directions; the held
+        one is grown by ``obstacle_clearance_m``: ``left_right`` sideways and
+        ``forward_back`` to the front and back. Every reported object counts,
+        a named destination included, except the held object itself.
+        """
+        clearance = self.robot_info.get("obstacle_clearance_m") or {}
+        left_right = float(clearance.get("left_right", 0.025))
+        forward_back = float(clearance.get("forward_back", 0.025))
+        directions = self.robot_action_class.home_view_directions_xy
+        held_centre, held_half = home_view_box(
+            *self._held_footprint_at(target, held), directions
+        )
+        reach = held_half + np.array([left_right, forward_back])
+        for entity in scene:
+            name = getattr(entity, "name", None)
+            footprint = self._observed_footprint_box(entity)
+            if name == held.name or footprint is None:
+                continue
+            lower, upper = (np.asarray(corner) for corner in footprint)
+            centre, half = home_view_box(
+                (lower + upper) / 2.0, upper - lower, directions
+            )
+            if np.all(np.abs(centre - held_centre) < reach + half):
+                return (
+                    f"offset target is too close to '{name}': obstacle clearance "
+                    f"is {left_right:g} m left/right and {forward_back:g} m "
+                    "forward/back"
+                )
+        return None
+
+    def _offset_target_depth_problem(
+        self, target: Entity, held: Entity, scene: List[Entity]
+    ) -> Optional[str]:
+        """Why the home-view depth says ``held`` would not stand on the table there.
+
+        Every point of the held footprint at the target, on the table height the
+        target was built on, is projected into the home-view depth image. The
+        depth seen there must be within ``table_depth_tolerance_m`` of that height,
+        except where it sees the held object itself, still on the table when it
+        is picked up in the same answer.
+        """
+        perception = getattr(self.robot_action_class, "perception", None)
+        depth = getattr(perception, "depth_image_m", None)
+        camera = getattr(perception, "robot_camera", None)
+        no_image = (
+            "no home-view depth image to check that the offset target is on the table"
+        )
+        if depth is None or camera is None:
+            return no_image
+        depth = np.asarray(depth, dtype=np.float64)
+        if depth.ndim != 2:
+            return no_image
+        not_home = self._home_view_problem(camera)
+        if not_home:
+            return not_home
+
+        tolerance = float(self.robot_info.get("table_depth_tolerance_m", 0.01))
+        table_z = float(target.robot_frame_pos[2])
+        rows, columns = depth.shape
+        directions = self.robot_action_class.home_view_directions_xy
+        centre, extent = self._held_footprint_at(target, held)
+        _centre, half_sizes = home_view_box(centre, extent, directions)
+        itself = self._observed_footprint_box(
+            next(
+                (item for item in scene if getattr(item, "name", None) == held.name),
+                None,
+            ),
+            margin_m=0.005,
+        )
+        for point_xy in home_view_box_points(centre, half_sizes, directions):
+            pixel = camera.robot_point_to_pixel([*point_xy, table_z])
+            if pixel is None:
+                return "offset target is outside the home-view image"
+            u, v = (int(round(float(value))) for value in pixel)
+            if not (0 <= u < columns and 0 <= v < rows):
+                return "offset target is outside the home-view image"
+            seen = camera.robot_point_at_pixel([u, v], float(depth[v, u]))
+            if seen is None:
+                return "the home-view depth image has no depth under the offset target"
+            if itself is not None and self._xy_in_box(seen, itself):
+                continue
+            height = float(seen[2]) - table_z
+            if abs(height) > tolerance:
+                side = "above" if height > 0.0 else "below"
+                return (
+                    "offset target is not on the table: the home-view depth there "
+                    f"is {abs(height) * 100:.1f} cm {side} the table height"
+                )
+        return None
+
+    @staticmethod
+    def _observed_footprint_box(entity: Entity | None, margin_m: float = 0.0):
+        """``(lower_xy, upper_xy)`` of an observed footprint, grown by ``margin_m``."""
+        if entity is None or xy_footprint_extent(entity) is None:
+            return None
+        stats = entity.world_xyz_stats
+        lower = [float(value) - margin_m for value in stats["q05_m"][:2]]
+        upper = [float(value) + margin_m for value in stats["q95_m"][:2]]
+        return lower, upper
+
+    @staticmethod
+    def _xy_in_box(point, footprint_box) -> bool:
+        lower, upper = footprint_box
+        return all(lower[i] <= float(point[i]) <= upper[i] for i in range(2))
+
+    def _home_view_problem(self, camera) -> Optional[str]:
+        """Why the camera image was not taken from the home view, or None.
+
+        Perception runs at the home posture; the measured TCP pose (xyzw) must
+        still be ``init_pose`` (wxyz), so the depth image is the home view.
+        """
+        home = self.robot_info["init_pose"]["pos_end_effector"]
+        try:
+            pose = [float(value) for value in camera.robot_last_pose[:7]]
+            home = [float(value) for value in home[:7]]
+            measured_quaternion = np.asarray(pose[3:7])
+            w, x, y, z = home[3:7]
+            home_quaternion = np.asarray([x, y, z, w])
+            alignment = abs(
+                float(measured_quaternion @ home_quaternion)
+                / float(
+                    np.linalg.norm(measured_quaternion)
+                    * np.linalg.norm(home_quaternion)
+                )
+            )
+            distance = math.dist(pose[:3], home[:3])
+        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+            alignment, distance = 0.0, math.inf
+        angle = (
+            2.0 * math.acos(min(1.0, alignment))
+            if math.isfinite(alignment)
+            else math.inf
+        )
+        if (
+            not math.isfinite(distance)
+            or distance > HOME_VIEW_POSITION_TOLERANCE_M
+            or angle > HOME_VIEW_ANGLE_TOLERANCE_RAD
+        ):
+            return (
+                "the depth image was not taken from the home view, so the offset "
+                "target cannot be checked against the table"
+            )
+        return None
 
     def _offset_anchor(
         self, entity: Entity | None, position: list[float] | None = None

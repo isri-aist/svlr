@@ -142,6 +142,44 @@ def home_view_directions_xy(init_quaternion_wxyz, camera_rotation_wxyz):
     }
 
 
+def home_view_box(centre_xy, extent_xy, directions):
+    """A base-aligned footprint box, seen along the home-view directions.
+
+    Returns its centre and half sizes in (right, forward) coordinates, from the
+    ``home_view_directions_xy`` map. The half sizes bound the box when the home
+    view is turned against the base axes.
+    """
+    right = np.asarray(directions["right"], dtype=np.float64)
+    forward = np.asarray(directions["forward"], dtype=np.float64)
+    centre = np.asarray(centre_xy, dtype=np.float64)
+    extent = np.asarray(extent_xy, dtype=np.float64)
+    return (
+        np.array([centre @ right, centre @ forward]),
+        0.5 * np.array([np.abs(right) @ extent, np.abs(forward) @ extent]),
+    )
+
+
+def home_view_box_points(centre_xy, half_sizes, directions, spacing_m=0.01):
+    """Base-frame xy points covering a home-view box, edges and corners included.
+
+    ``half_sizes`` are along (right, forward), as ``home_view_box`` gives them.
+    """
+    right = np.asarray(directions["right"], dtype=np.float64)
+    forward = np.asarray(directions["forward"], dtype=np.float64)
+    centre = np.asarray(centre_xy, dtype=np.float64)
+
+    def steps(half):
+        if half <= 0.0:
+            return np.zeros(1)
+        return np.linspace(-half, half, int(np.ceil(2.0 * half / spacing_m)) + 1)
+
+    return [
+        (centre + along_right * right + along_forward * forward).tolist()
+        for along_right in steps(float(half_sizes[0]))
+        for along_forward in steps(float(half_sizes[1]))
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Single-entity observation readers
 
@@ -867,6 +905,8 @@ __all__ = [
     "entity_stats",
     "entity_yaw_period_rad",
     "entity_yaw_rad",
+    "home_view_box",
+    "home_view_box_points",
     "home_view_directions_xy",
     "is_symbolic_object_pose",
     "maximum_observed_obstacle_top_z",

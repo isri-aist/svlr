@@ -33,9 +33,7 @@ def _pose_to_matrix(pose_xyzw: list) -> np.ndarray:
     et doivent être réordonnés avant d'arriver ici.
     """
     if len(pose_xyzw) < 7:
-        raise ValueError(
-            f"Une pose de 7 valeurs est attendue, reçu : {pose_xyzw}"
-        )
+        raise ValueError(f"Une pose de 7 valeurs est attendue, reçu : {pose_xyzw}")
 
     translation = np.asarray(pose_xyzw[:3], dtype=float)
     quaternion = np.asarray(pose_xyzw[3:7], dtype=float)
@@ -478,6 +476,34 @@ class RobotCamera:
         if not np.isfinite(position).all() or position[2] <= 0.0:
             return None
         return position
+
+    def robot_point_to_pixel(self, robot_position):
+        """Pinhole projection of a robot-base point at the current TCP pose.
+
+        Unlike ``world_to_image_pixel`` it never snaps to the nearest observed
+        pixel, so a point outside the image stays outside. ``None`` behind the
+        camera or without intrinsics and calibration.
+        """
+        camera_position = self._robot_to_camera_position(robot_position)
+        if camera_position is None:
+            return None
+        return self._camera_position_to_pixel(camera_position)
+
+    def robot_point_at_pixel(self, pixel, depth_m):
+        """Robot-base xyz seen at ``pixel`` with optical-axis depth ``depth_m``.
+
+        Uses the runtime intrinsics and the current TCP pose only, never a ROS
+        point cloud. ``None`` without a valid depth, intrinsics or calibration.
+        """
+        if not self._valid_depth(depth_m):
+            return None
+        camera_point = self._runtime_intrinsics_point(pixel, projection_depth_m=depth_m)
+        if camera_point is None:
+            return None
+        try:
+            return self.camera_to_robot(camera_point)[:3]
+        except ValueError:
+            return None
 
     def _camera_position_to_pixel(self, camera_position):
         """Project an optical-frame XYZ point with the active RGB intrinsics."""
@@ -926,9 +952,7 @@ class RobotCamera:
                 "z_visible_q99_m": float(z_q99),
                 "z_visible_extent_m": float(max(0.0, z_q99 - z_q01)),
             }
-            top_surface = self._top_surface_center(
-                pts, world=world, mask=mask_bool
-            )
+            top_surface = self._top_surface_center(pts, world=world, mask=mask_bool)
             if top_surface is not None:
                 stats["top_surface"] = top_surface
             # Published whichever estimator is selected: the value of the stats
@@ -1082,9 +1106,7 @@ class RobotCamera:
         if world.ndim != 3 or world.shape[-1] != 3:
             return None
 
-        candidates = self._world_xyz_candidates(
-            world, pixel_pose, mask=mask, bbox=bbox
-        )
+        candidates = self._world_xyz_candidates(world, pixel_pose, mask=mask, bbox=bbox)
         # Only the segmentation mask is guaranteed to cover the object and
         # nothing else, so the perspective correction is derived from it and
         # applied to whichever region ends up providing the depth.
@@ -1257,8 +1279,6 @@ class RobotCamera:
         depth = self._projection_depth(projection_depth_m)
         return np.array([0.0, 0.0, depth], dtype=float)
 
-
-
     def camera_to_robot(self, camera_pose: list) -> list:
         """
         Transforme un point 3D exprimé dans
@@ -1282,8 +1302,7 @@ class RobotCamera:
 
         if len(self.robot_last_pose) < 7:
             raise ValueError(
-                "robot_last_pose doit contenir "
-                "[x, y, z, qx, qy, qz, qw]"
+                "robot_last_pose doit contenir " "[x, y, z, qx, qy, qz, qw]"
             )
 
         # ---------------------------------------------------------

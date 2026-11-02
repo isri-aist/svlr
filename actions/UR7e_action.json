@@ -24,6 +24,11 @@
   "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
   "high_z_m": 0.58,
+  "obstacle_clearance_m": {
+    "left_right": 0.025,
+    "forward_back": 0.025
+  },
+  "table_depth_tolerance_m": 0.01,
   "command_z_bounds_m": {
     "min": -0.07,
     "max": 1.0
