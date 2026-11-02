@@ -79,7 +79,7 @@ class ActionManager:
             )
 
     def notify(self, message: str):
-        """Tell the operator something went wrong with the physical state."""
+        """Tell the operator something went wrong, e.g. a lost grasp or a refusal."""
         print(f"[SVLR] {message}")
         self.notifications.append(message)
         del self.notifications[:-5]
@@ -213,6 +213,8 @@ class ActionManager:
             for error in plan_errors:
                 print(f"- {error}")
             self.world_memory.record_rejected_plan(action_list, plan_errors)
+            # A refusal is never retried: the operator has to rephrase.
+            self.notify("Refused, nothing was executed: " + "; ".join(plan_errors))
             self.pending_memory_updates = []
             self.robot_action_class.reset_actions()
             return
