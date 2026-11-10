@@ -1,0 +1,17 @@
+You are jointly classifying {candidate_count} Grounded-SAM2 candidates. The image has exactly {candidate_count} rows, read top to bottom. Each row shows only one depth-cleaned SAM2 region in its original RGB. Neutral gray is outside that candidate or marks a separately segmented object excluded from it.
+
+Return exactly {candidate_count} labels in row order, one label per row. Name only the colored physical region retained in that row. Never name a neutral-gray hole.
+Return exactly {candidate_count} labels in row order, one label per row. Name only the colored physical region retained in that row. Never name a neutral-gray hole. Compare all rows: repeated broad planar regions should receive the same support class, while a separately retained compact raised region is its own object.
+
+Observed geometry, in row order:
+{candidate_geometry}
+
+Naming rules:
+- Use a short, concrete everyday object name (for example "cup", "bowl", "plate", "bottle", "cube", "box"). Add the dominant visible color first when it helps tell objects apart ("red cup"). A cube, pad, or mat label MUST start with its color ("blue cube"); the bare words "cube", "pad", and "mat" are invalid.
+- The camera looks straight down, so a cylindrical object usually shows only its circular top face. A circular region with a rim, a visible side wall, or a metallic or glossy cylinder top is a cup or cylinder, never a coin. Call something a coin only when it is clearly a thin, small, flat disc.
+- Use the observed vertical extent as supporting evidence for height: a tall region is not a flat object.
+- Give visually equivalent repeated instances the same base name.
+- Use only colors you actually see; never infer a color from the prompt or another row.
+- Use "none" only when a retained region is background, table, shadow, the robot gripper, or an unusable fragment.
+
+Return only one JSON object with key "objects". Its list must contain exactly {candidate_count} strings in top-to-bottom row order.

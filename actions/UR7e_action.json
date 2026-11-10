@@ -63,9 +63,9 @@
   "eye_in_hand": {
     "camera_frame": "camera_color_optical_frame",
     "translation": {
-      "x": -0.027,
+      "x": 0.030,
       "y": 0.063,
-      "z": -0.14
+      "z": -0.20
     },
     "rotation": {
       "x": 0.0,

@@ -368,6 +368,8 @@ Below is a list of arguments you can use when running `main.py` to control the r
 ### Gradio interface
 **Run SVLR ▶️** (or Enter in the User Command box) runs the VLM if it has not run yet, then the LLM on the command. **Run VLM** and **Run LLM** still run each step on its own.
 
+**Cancel Remaining Actions ⏹️** lets the move in progress finish, then drops the rest of the batch; world memory is not updated, so the next run re-runs perception. It does not halt the arm mid-motion. **Open Gripper ✋** (with `--enable-manual-control`, robot idle only) opens the gripper to the configured `gripper.open` width and forgets any held object.
+
 ## Repository Structure
 
 High-level overview of repository/project file-tree:

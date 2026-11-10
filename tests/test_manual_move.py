@@ -187,10 +187,12 @@ def test_manual_commands_are_refused_while_the_robot_is_working():
 
         click_status = instance.move_to_clicked_pixel(True, 0.05, _Select([120, 90]))
         home_status = instance.reset_to_home()
+        gripper_status = instance.open_gripper()
 
         assert instance.camera_controller.sent == []
         assert expected in click_status
         assert expected in home_status
+        assert expected in gripper_status
 
 
 def test_manual_commands_are_refused_without_the_flag():
@@ -201,10 +203,12 @@ def test_manual_commands_are_refused_without_the_flag():
 
     click_status = instance.move_to_clicked_pixel(True, 0.05, _Select([120, 90]))
     home_status = instance.reset_to_home()
+    gripper_status = instance.open_gripper()
 
     assert instance.camera_controller.sent == []
     assert "--enable-manual-control" in click_status
     assert "--enable-manual-control" in home_status
+    assert "--enable-manual-control" in gripper_status
 
 
 def test_manual_control_flag_defaults_to_off(monkeypatch):
@@ -263,3 +267,32 @@ def test_home_button_sends_the_configured_init_pose_and_gripper():
         ]
     ]
     assert "Home pose" in status
+
+
+def test_open_gripper_sends_only_the_configured_open_width():
+    instance = _svlr()
+    open_width = instance.controller.robot_info["gripper"]["open"]
+
+    status = instance.open_gripper()
+
+    assert instance.camera_controller.sent == [[{"gripper": open_width}]]
+    assert "Gripper opened" in status
+
+
+def test_open_gripper_forgets_the_held_object():
+    instance = _svlr()
+    notifications = []
+    world_memory = types.SimpleNamespace(held_object="pink coin", held_entity=object())
+
+    def release_held_object():
+        world_memory.held_object = None
+        world_memory.held_entity = None
+
+    world_memory.release_held_object = release_held_object
+    instance.controller.action.world_memory = world_memory
+    instance.controller.action.notify = notifications.append
+
+    instance.open_gripper()
+
+    assert world_memory.held_object is None
+    assert notifications == ["Released pink coin: the gripper was opened."]

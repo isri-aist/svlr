@@ -23,18 +23,25 @@ else
   echo "[SVLR setup] GroundingDINO checkpoint already present"
 fi
 
-if command -v ollama >/dev/null 2>&1; then
-    echo "[SVLR setup] Ollama found"
-    ollama pull qwen3-vl:8b
-    ollama pull qwen3.5:27b
-else
+if ! command -v ollama >/dev/null 2>&1; then
     echo "[SVLR setup] WARNING: ollama command not found. Installing Ollama..."
-    mkdir -p $ROOT_DIR/vendor && cd $ROOT_DIR/vendor && curl -fsSL 'https://ollama.com/download/ollama-linux-amd64.tar.zst?version=0.24.0' -o ollama.tgz && tar -xf ollama.tgz
+    mkdir -p "$ROOT_DIR/vendor" && cd "$ROOT_DIR/vendor" && curl -fsSL 'https://ollama.com/download/ollama-linux-amd64.tar.zst?version=0.40.15' -o ollama.tgz && tar -xf ollama.tgz
     echo "[SVLR setup] Ollama installed to $ROOT_DIR/vendor/ollama"
     export PATH="$ROOT_DIR/vendor/bin:$PATH" 
-    ollama pull qwen3-vl:8b
-    ollama pull qwen3.5:27b
+else
+    echo "[SVLR setup] Ollama found"
 fi
+
+# Pull only missing models: keeps the tested build and works offline.
+# qwen3-vl:8b is only used by --segmentation-backend qwen3_vl_sam2 (bbox grounding).
+for model in qwen3-vl:8b qwen3.5:27b qwen3.8:27b-q4_K_M; do
+    if ollama show "$model" >/dev/null 2>&1; then
+        echo "[SVLR setup] $model already present"
+    else
+        ollama pull "$model"
+    fi
+done
+# ollama pull qwen3.8:27b-instruct-q4_K_M
 
 cat <<EOF
 

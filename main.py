@@ -541,6 +541,38 @@ class SVLR:
         prefix = "Home pose" if ok else "Home reset failed"
         return f"{prefix}: {[round(float(value), 4) for value in pose[:3]]} m\n{status}"
 
+    def cancel_remaining_actions(self):
+        """Let the move in flight finish, then drop the rest of the batch."""
+        message = self.robot_controller.request_cancel()
+        # The Notification box exists with or without manual control.
+        self.controller.action.notify(message)
+        return message
+
+    def open_gripper(self):
+        """Open the gripper to the configured width and forget any held object."""
+        blocked = self._manual_control_blocked_reason()
+        if blocked:
+            return f"Open gripper refused: {blocked}."
+
+        gripper = self.controller.robot_info.get("gripper") or {}
+        width = gripper.get("open") if isinstance(gripper, dict) else None
+        if width is None:
+            return "Open gripper refused: no gripper.open in the robot configuration."
+
+        ok, status = self._send_manual_action(
+            [{"gripper": float(width)}], "Open gripper"
+        )
+        if not ok:
+            return f"Open gripper failed: {status}"
+
+        action_manager = getattr(self.controller, "action", None)
+        world_memory = getattr(action_manager, "world_memory", None)
+        held_name = getattr(world_memory, "held_object", None)
+        if held_name:
+            world_memory.release_held_object()
+            action_manager.notify(f"Released {held_name}: the gripper was opened.")
+        return f"Gripper opened to {float(width):g} m\n{status}"
+
     def _run_svlr_outputs(self, llm_output="", final_command=""):
         return (
             llm_output,
@@ -1399,10 +1431,6 @@ class SVLR:
         notifications = self.controller.action.notifications
         return "\n".join(notifications) if notifications else "No notifications"
 
-    def get_llm_prompt(self):
-        """The full prompt last sent to the LLM (the retry prompt if it retried)."""
-        return self.controller.last_llm_prompt or "No prompt sent yet"
-
     def get_robot_state(self):
         if (
             self.robot_controller.end_action_received
@@ -1467,23 +1495,19 @@ class SVLR:
                         every=timer,
                         lines=2,
                     )
-                    self.llm_prompt_display = gr.Textbox(
-                        label="LLM Prompt",
-                        interactive=False,
-                        value=self.get_llm_prompt,
-                        every=timer,
-                        lines=6,
-                        max_lines=20,
-                        buttons=["copy"],
-                    )
                     gr.Markdown("### 🤖 Robot Control")
                     reset_session_button = gr.Button("Reset Session")
+                    cancel_actions_button = gr.Button(
+                        "Cancel Remaining Actions ⏹️", variant="stop"
+                    )
                     reset_home_button = None
+                    open_gripper_button = None
                     click_to_move_enabled = None
                     click_to_move_z_offset = None
                     manual_move_status = None
                     if self.manual_control_enabled:
                         reset_home_button = gr.Button("Reset to Home Position 🏠")
+                        open_gripper_button = gr.Button("Open Gripper ✋")
                         # Armed explicitly: a stray click on the live camera
                         # image would otherwise move a real arm.
                         click_to_move_enabled = gr.Checkbox(
@@ -1600,12 +1624,26 @@ class SVLR:
                 show_progress=True,
             )
 
+            cancel_actions_button.click(
+                fn=self.cancel_remaining_actions,
+                inputs=None,
+                outputs=None,
+                api_name="cancel_remaining_actions",
+            )
+
             if self.manual_control_enabled:
                 reset_home_button.click(
                     fn=self.reset_to_home,
                     inputs=None,
                     outputs=[manual_move_status],
                     api_name="reset_to_home",
+                    show_progress=True,
+                )
+                open_gripper_button.click(
+                    fn=self.open_gripper,
+                    inputs=None,
+                    outputs=[manual_move_status],
+                    api_name="open_gripper",
                     show_progress=True,
                 )
 

@@ -100,6 +100,8 @@ class Controller:
         self.action_size: int = 0
         self.action_counter: int = 0
         self.action_progress: str = ""
+        # Set from the UI thread, acted on by the control loop between motions.
+        self.cancel_requested: bool = False
 
         # Let the action layer verify grasps with this robot's gripper.
         self.controller.action.gripper_state_provider = self.node.get_gripper_state
@@ -127,6 +129,49 @@ class Controller:
             f"Lost {held_name} while holding it: the gripper closed on nothing "
             f"({width_text(state)})."
         )
+
+    def request_cancel(self) -> str:
+        """Ask the loop to drop the rest of the running batch.
+
+        Only a flag is set here: the loop thread cancels at its next safe point,
+        so the motion in flight always finishes and no state is changed under
+        the loop's feet.
+        """
+        if not self.language_pipeline_has_run:
+            return "Nothing to cancel: no action batch is running."
+        self.cancel_requested = True
+        return "Cancel requested: the current move finishes, then the remaining actions are dropped."
+
+    def _between_motions(self) -> bool:
+        """True when no command is in flight: before the first send or after an ack."""
+        return self.robot_is_idle or self.end_action_received
+
+    def _cancel_batch(self) -> None:
+        """Drop the remaining actions of the batch; the loop thread only."""
+        self.cancel_requested = False
+        action = self.controller.action
+        robot_actions = action.robot_action_class
+        done = int(getattr(robot_actions, "current_action_step", 0))
+        total = int(getattr(robot_actions, "action_step", 0))
+        # Only a complete batch is recorded in world memory.
+        action.pending_memory_updates = []
+        robot_actions.reset_actions()
+        self.controller.perception.reset_all_session()
+        self.language_pipeline_has_run = False
+        self.perception_pipeline_has_run = False
+        self.robot_is_idle = True
+        self.end_action_received = True
+        self.robot_searching_for_entity = False
+        self.entity_to_find = None
+        self.counter_try_to_find_entity = 0
+        self.final_action = None
+        self.action_progress = ""
+        action.notify(
+            f"Cancelled: {done} of {total} actions done. World memory was not "
+            "updated; re-run perception before the next command."
+        )
+        if self.batch_completion_callback is not None:
+            self.batch_completion_callback()
 
     def refresh_robot_pose(self, timeout_sec: float = 1.0) -> bool:
         """Fetch and store a fresh TCP pose before a perception observation."""
@@ -177,6 +222,11 @@ class Controller:
                 self._check_held_object()
 
                 if not self.language_pipeline_has_run:
+                    self.cancel_requested = False
+                    continue
+
+                if self.cancel_requested and self._between_motions():
+                    self._cancel_batch()
                     continue
 
                 # --- Synchronise: end-of-action + robot idle ---
@@ -226,6 +276,10 @@ class Controller:
                                 self.perception_pipeline_has_run = False
                                 if self.batch_completion_callback is not None:
                                     self.batch_completion_callback()
+                                continue
+                            if self.cancel_requested:
+                                # The next action would be sent below.
+                                self._cancel_batch()
                                 continue
 
                 # --- Update robot pose ---
