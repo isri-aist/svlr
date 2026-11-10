@@ -69,6 +69,19 @@ class SVLR:
         self.manual_control_enabled = bool(
             getattr(self.args, "enable_manual_control", False)
         )
+        self.voice_command_enabled = bool(
+            getattr(self.args, "enable_voice_command", False)
+        )
+        self.voice_auto_run = bool(getattr(self.args, "voice_auto_run", False))
+        self.speech_transcriber = None
+        if self.voice_command_enabled:
+            from src.speech import SpeechTranscriber
+
+            self.speech_transcriber = SpeechTranscriber(
+                model_size=getattr(self.args, "voice_model", "medium"),
+                language=getattr(self.args, "voice_language", None),
+                translate=bool(getattr(self.args, "voice_translate", False)),
+            )
         self.rmbench_max_cycles = int(
             getattr(
                 self.args,
@@ -527,6 +540,52 @@ class SVLR:
         pose = action[0].get("pos_end_effector", [])
         prefix = "Home pose" if ok else "Home reset failed"
         return f"{prefix}: {[round(float(value), 4) for value in pose[:3]]} m\n{status}"
+
+    def _run_svlr_outputs(self, llm_output="", final_command=""):
+        return (
+            llm_output,
+            final_command,
+            self.vlm_output,
+            self.objects_found,
+            self._current_perception_display_frame(),
+            self._current_perception_debug_records(),
+        )
+
+    def run_svlr(self, prompt):
+        """One button: VLM if it has not run yet, then LLM on ``prompt``.
+
+        A generator, so Gradio shows the perception overlay before the LLM
+        answers.
+        """
+        # An early exit still yields once: Gradio expects a value per output,
+        # and gr.skip() leaves each component as it is.
+        unchanged = tuple(gr.skip() for _ in range(6))
+        if not (prompt or "").strip():
+            yield unchanged
+            return
+        if not self.robot_controller.robot_is_idle:
+            print("Robot is busy, please wait until the current actions are done")
+            yield unchanged
+            return
+        if not self.robot_controller.perception_pipeline_has_run:
+            if not self._process_vlm_core():
+                print("[run_svlr] perception failed; the LLM was not run")
+                yield unchanged
+                return
+            yield self._run_svlr_outputs()
+        llm_output, final_command = self.process_llm_command(prompt)
+        yield self._run_svlr_outputs(llm_output, final_command)
+
+    def transcribe_voice(self, audio_path):
+        """Transcript box text and English command box text for a recording."""
+        if audio_path is None or self.speech_transcriber is None:
+            return "", ""
+        transcript = self.speech_transcriber.transcribe(audio_path)
+        print(
+            f"[voice] {transcript.language}: {transcript.original!r} "
+            f"-> {transcript.command!r}"
+        )
+        return f"[{transcript.language}] {transcript.original}", transcript.command
 
     def process_llm_command(self, prompt):
         if self.rmbench_closed_loop:
@@ -1378,6 +1437,19 @@ class SVLR:
                         label="User Command",
                         placeholder='e.g., Pick up the red cup / [{"action": "press", "parameters": ["red button"]}]',
                     )
+                    voice_input = None
+                    voice_transcript = None
+                    if self.voice_command_enabled:
+                        voice_input = gr.Audio(
+                            sources=["microphone"],
+                            type="filepath",
+                            label="Voice Command",
+                        )
+                        voice_transcript = gr.Textbox(
+                            label="Transcript (original language)",
+                            interactive=False,
+                        )
+                    run_svlr_button = gr.Button("Run SVLR ▶️", variant="primary")
                     run_llm_button = gr.Button("Run LLM 🔄")
                     by_pass_button = gr.Button(
                         "Bypass LLM ⏭️ (user command = llm output)"
@@ -1463,6 +1535,42 @@ class SVLR:
                     )
 
             # ---- FUNCTIONAL CONNECTIONS ----
+            run_svlr_outputs = [
+                llm_output,
+                final_command,
+                vlm_output,
+                env_objects,
+                perception_overlay_display,
+                perception_debug_display,
+            ]
+            run_svlr_button.click(
+                fn=self.run_svlr,
+                inputs=self.user_prompt,
+                outputs=run_svlr_outputs,
+                api_name="run_svlr",
+                show_progress=True,
+            )
+            self.user_prompt.submit(
+                fn=self.run_svlr,
+                inputs=self.user_prompt,
+                outputs=run_svlr_outputs,
+                show_progress=True,
+            )
+            if self.voice_command_enabled:
+                transcribed = voice_input.stop_recording(
+                    fn=self.transcribe_voice,
+                    inputs=voice_input,
+                    outputs=[voice_transcript, self.user_prompt],
+                    show_progress=True,
+                )
+                if self.voice_auto_run:
+                    transcribed.then(
+                        fn=self.run_svlr,
+                        inputs=self.user_prompt,
+                        outputs=run_svlr_outputs,
+                        show_progress=True,
+                    )
+
             run_llm_button.click(
                 fn=self.process_llm_command,
                 inputs=self.user_prompt,
@@ -1630,6 +1738,15 @@ def _env_flag(name: str, default: bool = False) -> bool:
     if value is None:
         return bool(default)
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _bool_arg(value: str) -> bool:
+    normalized = str(value).strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(f"expected true or false, got {value!r}")
 
 
 def _positive_int(value: str) -> int:
@@ -1929,6 +2046,55 @@ def parser_args():
             "Notification box. Off by default: the LLM is asked once, the problem "
             "is reported and nothing is executed. SVLR_ENABLE_LLM_RETRY=1 "
             "also enables it."
+        ),
+    )
+    parser.add_argument(
+        "--enable-voice-command",
+        action="store_true",
+        help=(
+            "Add a microphone input to the Gradio interface. The command is "
+            "transcribed locally with faster-whisper and translated to English "
+            "into the User Command box. Browsers only allow the microphone on "
+            "http://localhost or https."
+        ),
+    )
+    parser.add_argument(
+        "--voice-language",
+        type=str,
+        default=None,
+        help=(
+            "Language spoken in voice commands, as a Whisper code (ja, vi, fr, "
+            "en, ...). Forcing it is more accurate than auto-detection, the "
+            "default."
+        ),
+    )
+    parser.add_argument(
+        "--voice-model",
+        type=str,
+        default="medium",
+        help=(
+            "faster-whisper model size (tiny, base, small, medium, large-v3). "
+            "large-v3-turbo cannot translate to English."
+        ),
+    )
+    parser.add_argument(
+        "--voice-translate",
+        type=_bool_arg,
+        default=None,
+        metavar="{true,false}",
+        help=(
+            "true: Whisper translates the voice command to English before it "
+            "reaches the LLM. false (default): the transcript in the spoken "
+            "language goes to the LLM as is, skipping the translation pass. "
+            "Requires --enable-voice-command."
+        ),
+    )
+    parser.add_argument(
+        "--voice-auto-run",
+        action="store_true",
+        help=(
+            "Run SVLR as soon as a voice command is transcribed, instead of "
+            "waiting for the Run SVLR button. Requires --enable-voice-command."
         ),
     )
     parser.add_argument(
@@ -2359,7 +2525,13 @@ def parser_args():
         help="Enable the existing EdgeTAM tracker. Disabled by default so segmentation backend tests stay isolated.",
     )
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.voice_auto_run and not args.enable_voice_command:
+        parser.error("--voice-auto-run requires --enable-voice-command")
+    if args.voice_translate is not None and not args.enable_voice_command:
+        parser.error("--voice-translate requires --enable-voice-command")
+    args.voice_translate = bool(args.voice_translate)
+    return args
 
 
 def main():
