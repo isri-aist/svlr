@@ -358,6 +358,16 @@ Below is a list of arguments you can use when running `main.py` to control the r
   - `--show_image` (flag): Displays the captured image.
   - `--save_image` (flag): Saves the captured image.
 
+- **Voice Command:**
+  - `--enable-voice-command` (flag): Adds a microphone input to the Gradio interface. The command is transcribed locally with faster-whisper (on the CPU), the original-language text is shown in "Transcript (original language)" and fills the User Command box (its English translation with `--voice-translate true`). Browsers only allow the microphone on `http://localhost` or https.
+  - `--voice-language` (`str`, default: auto-detect): Whisper language code of the spoken commands (`ja`, `vi`, `fr`, ...). Forcing it is more accurate than auto-detection.
+  - `--voice-model` (`str`, default: `"medium"`): faster-whisper model size. `large-v3-turbo` cannot translate to English.
+  - `--voice-translate` (`true`/`false`, default: `false`): `true` makes Whisper translate the command to English before the LLM (a second decoding pass). `false` sends the transcript in the spoken language to the LLM as is. Requires `--enable-voice-command`.
+  - `--voice-auto-run` (flag): Runs SVLR as soon as a command is transcribed instead of waiting for **Run SVLR**. Requires `--enable-voice-command`.
+
+### Gradio interface
+**Run SVLR ▶️** (or Enter in the User Command box) runs the VLM if it has not run yet, then the LLM on the command. **Run VLM** and **Run LLM** still run each step on its own.
+
 ## Repository Structure
 
 High-level overview of repository/project file-tree:

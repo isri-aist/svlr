@@ -75,3 +75,6 @@ yapf = ">=0.43.0, <0.44"
 timm = "*"
 pycocotools = ">=2.0.11, <3"
 pyrealsense2 = "==2.58.4.10922"
+faster-whisper = ">=1.1, <2"
+# faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in PyAV 19.
+av = ">=11, <19"
