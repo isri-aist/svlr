@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-from main import SVLR, parser_args
+from main import SVLR, parser_args, voice_ptt_js
 
 FRAME = object()
 RECORDS = [{"label": "cup", "distance_valid": True}]
@@ -219,3 +219,14 @@ def test_voice_auto_run_requires_voice_command(monkeypatch):
 
     with pytest.raises(SystemExit):
         parser_args()
+
+
+@pytest.mark.parametrize("auto_run, literal", [(True, "true"), (False, "false")])
+def test_voice_push_to_talk_js_carries_the_auto_run_flag(auto_run, literal):
+    js = voice_ptt_js(auto_run)
+
+    assert f"const AUTO_RUN = {literal};" in js
+    assert "__" not in js
+    assert "#voice-input button.record-button" in js
+    assert "#voice-input button.stop-button" in js
+    assert "#run-svlr-btn" in js

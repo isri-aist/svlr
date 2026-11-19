@@ -30,6 +30,77 @@ RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS = 300.0
 MANUAL_MOVE_DEFAULT_Z_OFFSET_M = 0.05
 MANUAL_MOVE_TIMEOUT_SECONDS = 30.0
 
+# Push-to-talk on the middle mouse button, run by the browser on page load.
+# A hold (longer than VOICE_PTT_HOLD_MS) clicks the voice widget's Record
+# button, and the release clicks Stop, which fires ``stop_recording``. A short
+# click presses Run SVLR, but only without auto-run and once a transcript is
+# ready (``window.svlrVoiceReady``, set after transcription).
+VOICE_PTT_HOLD_MS = 300
+_VOICE_PTT_JS = """
+() => {
+  const AUTO_RUN = __AUTO_RUN__;
+  const HOLD_MS = __HOLD_MS__;
+  const STOP_WAIT_MS = 1000;
+  const find = (sel) => document.querySelector(sel);
+  if (window.svlrPttInstalled) return;
+  window.svlrPttInstalled = true;
+  let holdTimer = null;
+  let recording = false;
+  window.svlrVoiceReady = false;
+  console.info("[svlr] middle-mouse push-to-talk ready, auto-run:", AUTO_RUN);
+
+  const clickStop = (deadline) => {
+    const stop = find("#voice-input button.stop-button");
+    if (stop) {
+      stop.click();
+    } else if (Date.now() < deadline) {
+      setTimeout(() => clickStop(deadline), 50);
+    }
+  };
+
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      const record = find("#voice-input button.record-button");
+      if (!record) return;
+      window.svlrVoiceReady = false;
+      recording = true;
+      record.click();
+    }, HOLD_MS);
+  }, true);
+
+  document.addEventListener("mouseup", (e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    if (recording) {
+      recording = false;
+      clickStop(Date.now() + STOP_WAIT_MS);
+      return;
+    }
+    if (holdTimer === null) return;
+    clearTimeout(holdTimer);
+    holdTimer = null;
+    if (!AUTO_RUN && window.svlrVoiceReady) {
+      window.svlrVoiceReady = false;
+      find("#run-svlr-btn")?.click();
+    }
+  }, true);
+
+  document.addEventListener("auxclick", (e) => {
+    if (e.button === 1) e.preventDefault();
+  }, true);
+}
+"""
+
+
+def voice_ptt_js(auto_run: bool) -> str:
+    """Page-load JS for middle-mouse push-to-talk on the voice widget."""
+    js = _VOICE_PTT_JS.replace("__AUTO_RUN__", "true" if auto_run else "false")
+    return js.replace("__HOLD_MS__", str(VOICE_PTT_HOLD_MS))
+
 
 class SVLR:
     """Scalable Visual Language Robotics (SVLR) Interface"""
@@ -1471,13 +1542,16 @@ class SVLR:
                         voice_input = gr.Audio(
                             sources=["microphone"],
                             type="filepath",
-                            label="Voice Command",
+                            label="Voice Command (hold middle mouse to talk)",
+                            elem_id="voice-input",
                         )
                         voice_transcript = gr.Textbox(
                             label="Transcript (original language)",
                             interactive=False,
                         )
-                    run_svlr_button = gr.Button("Run SVLR ▶️", variant="primary")
+                    run_svlr_button = gr.Button(
+                        "Run SVLR ▶️", variant="primary", elem_id="run-svlr-btn"
+                    )
                     run_llm_button = gr.Button("Run LLM 🔄")
                     by_pass_button = gr.Button(
                         "Bypass LLM ⏭️ (user command = llm output)"
@@ -1586,6 +1660,11 @@ class SVLR:
                     inputs=voice_input,
                     outputs=[voice_transcript, self.user_prompt],
                     show_progress=True,
+                )
+                # Reset the widget so Record is back for the next push-to-talk
+                # hold, and arm the middle click (see _VOICE_PTT_JS).
+                transcribed.then(fn=lambda: None, outputs=voice_input).then(
+                    fn=None, js="() => { window.svlrVoiceReady = true; }"
                 )
                 if self.voice_auto_run:
                     transcribed.then(
@@ -1731,6 +1810,10 @@ class SVLR:
                 demo.load(self.generate_frames, None, [video_display, depth_display])
             else:
                 demo.load(self.generate_rgb_frames, None, video_display)
+            # Middle-mouse push-to-talk. A JS-only load event: launch(js=...)
+            # did not run in the browser with Gradio 6.20.
+            if self.voice_command_enabled:
+                demo.load(fn=None, js=voice_ptt_js(self.voice_auto_run))
 
         self.demo = demo
         demo.launch(
