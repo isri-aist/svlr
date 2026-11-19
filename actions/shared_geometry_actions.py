@@ -687,10 +687,10 @@ class SharedGeometryActions(RobotActions):
             sequence.append(self._step("open_gripper", entity=pick_entity))
         sequence += [
             self._step("go_high", pick_params, pick_entity),
-            self._step("go_mid", pick_params, pick_entity),
+            # self._step("go_mid", pick_params, pick_entity),
             self._step("go_low", pick_params, pick_entity),
             self._step("close_gripper", entity=pick_entity),
-            self._step("go_mid", pick_params, pick_entity),
+            # self._step("go_mid", pick_params, pick_entity),
             self._step("go_high", pick_params, pick_entity),
         ]
         return sequence
@@ -699,10 +699,10 @@ class SharedGeometryActions(RobotActions):
         """Carry the held object over ``place_entity``, release it and retreat."""
         return [
             self._step("go_place_high", place_params, place_entity),
-            self._step("go_place_approach", place_params, place_entity),
+            # self._step("go_place_approach", place_params, place_entity),
             self._step("go_place_low", place_params, place_entity),
             self._step("open_gripper", entity=place_entity),
-            self._step("go_place_approach", place_params, place_entity),
+            # self._step("go_place_approach", place_params, place_entity),
             self._step("go_place_high", place_params, place_entity),
         ]
 
@@ -752,10 +752,10 @@ class SharedGeometryActions(RobotActions):
         self._prepare_transient_held_geometry(entity)
         return [
             self._step("go_high", [entity], entity, tracking=True),
-            self._step("go_mid", [entity], entity),
+            # self._step("go_mid", [entity], entity),
             self._step("go_low", [entity], entity),
             self._step("close_gripper", entity=entity),
-            self._step("go_mid", [entity], entity),
+            # self._step("go_mid", [entity], entity),
             self._step("go_high", [entity], entity),
         ]
 

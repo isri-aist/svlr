@@ -19,7 +19,7 @@
   },
   "place_approach_height_m": 0.04,
   "place_tcp_clearance_m": 0.01,
-  "affordance_place_clearance_m": 0.003,
+  "affordance_place_clearance_m": 0.01,
   "affordance_transport_clearance_m": 0.03,
   "press_contact_offset_m": 0.035,
   "press_depth_m": 0.01,
@@ -63,7 +63,7 @@
   "eye_in_hand": {
     "camera_frame": "camera_color_optical_frame",
     "translation": {
-      "x": 0.030,
+      "x": 0.027,
       "y": 0.063,
       "z": -0.20
     },
