@@ -8,12 +8,13 @@ run yet, and nothing runs while the robot is busy.
 original text, and the command box with the English text.
 """
 
+import queue
 import sys
 import types
 
 import pytest
 
-from main import SVLR, parser_args, voice_ptt_js
+from main import MIDDLE_CLICK_RUN_JS, SVLR, parser_args
 
 FRAME = object()
 RECORDS = [{"label": "cup", "distance_valid": True}]
@@ -221,12 +222,90 @@ def test_voice_auto_run_requires_voice_command(monkeypatch):
         parser_args()
 
 
-@pytest.mark.parametrize("auto_run, literal", [(True, "true"), (False, "false")])
-def test_voice_push_to_talk_js_carries_the_auto_run_flag(auto_run, literal):
-    js = voice_ptt_js(auto_run)
+def test_middle_click_presses_run_svlr():
+    assert "#run-svlr-btn" in MIDDLE_CLICK_RUN_JS
+    assert "record-button" not in MIDDLE_CLICK_RUN_JS
 
-    assert f"const AUTO_RUN = {literal};" in js
-    assert "__" not in js
-    assert "#voice-input button.record-button" in js
-    assert "#voice-input button.stop-button" in js
-    assert "#run-svlr-btn" in js
+
+def _mic_svlr(auto_run):
+    instance = SVLR.__new__(SVLR)
+    instance.voice_auto_run = auto_run
+    instance._mic_ui_events = queue.Queue()
+    instance._mic_status = "idle"
+    instance._mic_transcript_pending = False
+    return instance
+
+
+def _is_skip(value):
+    return (
+        isinstance(value, dict)
+        and value.get("__type__") == "update"
+        and len(value) == 1
+    )
+
+
+def test_mic_transcript_fills_the_boxes_and_auto_runs():
+    instance = _mic_svlr(auto_run=True)
+    instance._mic_ui_events.put(("transcript", "[en] pick the cup", "pick the cup"))
+
+    status, transcript, prompt, token = instance.poll_mic_events(3)
+
+    assert "idle" in status
+    assert transcript == "[en] pick the cup"
+    assert prompt == "pick the cup"
+    assert token == 4
+
+
+def test_mic_empty_transcript_does_not_auto_run():
+    instance = _mic_svlr(auto_run=True)
+    instance._mic_ui_events.put(("transcript", "[en] ", ""))
+
+    *_, token = instance.poll_mic_events(0)
+
+    assert _is_skip(token)
+
+
+def test_mic_without_auto_run_runs_once_on_double_press():
+    instance = _mic_svlr(auto_run=False)
+    instance._mic_ui_events.put(("transcript", "[en] pick the cup", "pick the cup"))
+    *_, token = instance.poll_mic_events(0)
+    assert _is_skip(token)
+
+    instance._mic_ui_events.put(("run",))
+    *_, token = instance.poll_mic_events(0)
+    assert token == 1
+
+    instance._mic_ui_events.put(("run",))
+    *_, token = instance.poll_mic_events(1)
+    assert _is_skip(token)
+
+
+def test_mic_double_press_without_transcript_does_nothing():
+    instance = _mic_svlr(auto_run=False)
+    instance._mic_ui_events.put(("run",))
+
+    status, transcript, prompt, token = instance.poll_mic_events(0)
+
+    assert all(_is_skip(value) for value in (transcript, prompt, token))
+
+
+def test_mic_double_press_is_ignored_with_auto_run():
+    instance = _mic_svlr(auto_run=True)
+    instance._mic_transcript_pending = True
+    instance._mic_ui_events.put(("run",))
+
+    *_, token = instance.poll_mic_events(0)
+
+    assert _is_skip(token)
+
+
+def test_mic_status_asks_to_mute_after_the_cap():
+    instance = _mic_svlr(auto_run=False)
+
+    instance._handle_mic_event(types.SimpleNamespace(kind="needs_mute"))
+    status, *_ = instance.poll_mic_events(0)
+    assert "Press MUTE (red) first" in status
+
+    instance._handle_mic_event(types.SimpleNamespace(kind="ready"))
+    status, *_ = instance.poll_mic_events(0)
+    assert "idle" in status

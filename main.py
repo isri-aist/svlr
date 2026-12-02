@@ -2,6 +2,7 @@ import argparse
 import json
 import math
 import os
+import queue
 import threading
 import time
 import warnings
@@ -30,76 +31,26 @@ RMBENCH_DEFAULT_BATCH_TIMEOUT_SECONDS = 300.0
 MANUAL_MOVE_DEFAULT_Z_OFFSET_M = 0.05
 MANUAL_MOVE_TIMEOUT_SECONDS = 30.0
 
-# Push-to-talk on the middle mouse button, run by the browser on page load.
-# A hold (longer than VOICE_PTT_HOLD_MS) clicks the voice widget's Record
-# button, and the release clicks Stop, which fires ``stop_recording``. A short
-# click presses Run SVLR, but only without auto-run and once a transcript is
-# ready (``window.svlrVoiceReady``, set after transcription).
-VOICE_PTT_HOLD_MS = 300
-_VOICE_PTT_JS = """
+# Middle mouse click = Run SVLR, a backup for the USB microphone's MUTE button
+# (src/mic_button.py). Run by the browser on page load; also stops the middle
+# button's autoscroll, paste and open-in-new-tab.
+MIDDLE_CLICK_RUN_JS = """
 () => {
-  const AUTO_RUN = __AUTO_RUN__;
-  const HOLD_MS = __HOLD_MS__;
-  const STOP_WAIT_MS = 1000;
-  const find = (sel) => document.querySelector(sel);
-  if (window.svlrPttInstalled) return;
-  window.svlrPttInstalled = true;
-  let holdTimer = null;
-  let recording = false;
-  window.svlrVoiceReady = false;
-  console.info("[svlr] middle-mouse push-to-talk ready, auto-run:", AUTO_RUN);
-
-  const clickStop = (deadline) => {
-    const stop = find("#voice-input button.stop-button");
-    if (stop) {
-      stop.click();
-    } else if (Date.now() < deadline) {
-      setTimeout(() => clickStop(deadline), 50);
-    }
+  if (window.svlrMiddleClickInstalled) return;
+  window.svlrMiddleClickInstalled = true;
+  const block = (e) => {
+    if (e.button === 1) e.preventDefault();
   };
-
-  document.addEventListener("mousedown", (e) => {
-    if (e.button !== 1) return;
-    e.preventDefault();
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => {
-      holdTimer = null;
-      const record = find("#voice-input button.record-button");
-      if (!record) return;
-      window.svlrVoiceReady = false;
-      recording = true;
-      record.click();
-    }, HOLD_MS);
-  }, true);
-
+  document.addEventListener("mousedown", block, true);
+  document.addEventListener("auxclick", block, true);
   document.addEventListener("mouseup", (e) => {
     if (e.button !== 1) return;
     e.preventDefault();
-    if (recording) {
-      recording = false;
-      clickStop(Date.now() + STOP_WAIT_MS);
-      return;
-    }
-    if (holdTimer === null) return;
-    clearTimeout(holdTimer);
-    holdTimer = null;
-    if (!AUTO_RUN && window.svlrVoiceReady) {
-      window.svlrVoiceReady = false;
-      find("#run-svlr-btn")?.click();
-    }
+    document.querySelector("#run-svlr-btn")?.click();
   }, true);
-
-  document.addEventListener("auxclick", (e) => {
-    if (e.button === 1) e.preventDefault();
-  }, true);
+  console.info("[svlr] middle click = Run SVLR");
 }
 """
-
-
-def voice_ptt_js(auto_run: bool) -> str:
-    """Page-load JS for middle-mouse push-to-talk on the voice widget."""
-    js = _VOICE_PTT_JS.replace("__AUTO_RUN__", "true" if auto_run else "false")
-    return js.replace("__HOLD_MS__", str(VOICE_PTT_HOLD_MS))
 
 
 class SVLR:
@@ -153,6 +104,21 @@ class SVLR:
                 language=getattr(self.args, "voice_language", None),
                 translate=bool(getattr(self.args, "voice_translate", False)),
             )
+        # USB microphone MUTE button (src/mic_button.py): the listener thread
+        # emits events, _mic_event_loop transcribes them, and the Gradio timer
+        # (poll_mic_events) shows the results.
+        self.mic_listener = None
+        self._mic_ui_events = queue.Queue()
+        self._mic_status = "idle"
+        self._mic_transcript_pending = False
+        if self.voice_command_enabled and getattr(self.args, "voice_mic_button", False):
+            from src.mic_button import MicButtonListener
+
+            self.mic_listener = MicButtonListener(self.args.voice_mic_device)
+            self.mic_listener.start()
+            threading.Thread(
+                target=self._mic_event_loop, name="mic-events", daemon=True
+            ).start()
         self.rmbench_max_cycles = int(
             getattr(
                 self.args,
@@ -689,6 +655,73 @@ class SVLR:
             f"-> {transcript.command!r}"
         )
         return f"[{transcript.language}] {transcript.original}", transcript.command
+
+    MIC_STATUS_TEXT = {
+        "idle": "🎙️ USB mic: idle. Press MUTE (green) to talk.",
+        "listening": "🟢 USB mic: listening. Press MUTE (red) to send.",
+        "transcribing": "⏳ USB mic: transcribing...",
+        "needs_mute": (
+            "⚠️ USB mic: still live (green) but not recording. Press MUTE (red) "
+            "first, then MUTE (green) to talk again."
+        ),
+    }
+
+    def _mic_event_loop(self):
+        while True:
+            self._handle_mic_event(self.mic_listener.events.get())
+
+    def _handle_mic_event(self, event):
+        """Runs on the mic-events thread: Whisper never blocks the UI."""
+        if event.kind == "start":
+            self._mic_status = "listening"
+        elif event.kind == "needs_mute":
+            self._mic_status = "needs_mute"
+        elif event.kind == "ready":
+            self._mic_status = "idle"
+        elif event.kind == "run":
+            self._mic_status = "idle"
+            self._mic_ui_events.put(("run",))
+        elif event.kind == "transcribe":
+            self._mic_status = "transcribing"
+            try:
+                display, command = self.transcribe_voice(event.path)
+                self._mic_ui_events.put(("transcript", display, command))
+            except Exception as error:  # noqa: BLE001 - keep the listener alive
+                print(f"[mic button] transcription failed: {error}")
+            finally:
+                self._mic_status = "idle"
+                try:
+                    os.remove(event.path)
+                except OSError:
+                    pass
+
+    def poll_mic_events(self, run_token):
+        """Gradio timer tick: status, transcript and prompt boxes, run token.
+
+        A transcript runs SVLR right away with auto-run. Without it, a quick
+        MUTE double press runs SVLR, once per transcript. Bumping ``run_token``
+        (a gr.State) is what starts the run.
+        """
+        transcript = prompt = gr.skip()
+        run = False
+        while True:
+            try:
+                event = self._mic_ui_events.get_nowait()
+            except queue.Empty:
+                break
+            if event[0] == "transcript":
+                transcript, prompt = event[1], event[2]
+                has_command = bool(prompt.strip())
+                if self.voice_auto_run:
+                    run = run or has_command
+                else:
+                    self._mic_transcript_pending = has_command
+            elif event[0] == "run" and not self.voice_auto_run:
+                if self._mic_transcript_pending:
+                    self._mic_transcript_pending = False
+                    run = True
+        status = self.MIC_STATUS_TEXT[self._mic_status]
+        return status, transcript, prompt, run_token + 1 if run else gr.skip()
 
     def process_llm_command(self, prompt):
         if self.rmbench_closed_loop:
@@ -1538,17 +1571,26 @@ class SVLR:
                     )
                     voice_input = None
                     voice_transcript = None
-                    if self.voice_command_enabled:
+                    # The browser recorder is left out with --voice-mic-button:
+                    # SVLR then holds the USB microphone, and the status line
+                    # below follows its MUTE light.
+                    browser_voice = (
+                        self.voice_command_enabled and self.mic_listener is None
+                    )
+                    if browser_voice:
                         voice_input = gr.Audio(
                             sources=["microphone"],
                             type="filepath",
-                            label="Voice Command (hold middle mouse to talk)",
-                            elem_id="voice-input",
+                            label="Voice Command",
                         )
+                    if self.voice_command_enabled:
                         voice_transcript = gr.Textbox(
                             label="Transcript (original language)",
                             interactive=False,
                         )
+                    mic_status = None
+                    if self.mic_listener is not None:
+                        mic_status = gr.Markdown(self.MIC_STATUS_TEXT["idle"])
                     run_svlr_button = gr.Button(
                         "Run SVLR ▶️", variant="primary", elem_id="run-svlr-btn"
                     )
@@ -1654,17 +1696,12 @@ class SVLR:
                 outputs=run_svlr_outputs,
                 show_progress=True,
             )
-            if self.voice_command_enabled:
+            if browser_voice:
                 transcribed = voice_input.stop_recording(
                     fn=self.transcribe_voice,
                     inputs=voice_input,
                     outputs=[voice_transcript, self.user_prompt],
                     show_progress=True,
-                )
-                # Reset the widget so Record is back for the next push-to-talk
-                # hold, and arm the middle click (see _VOICE_PTT_JS).
-                transcribed.then(fn=lambda: None, outputs=voice_input).then(
-                    fn=None, js="() => { window.svlrVoiceReady = true; }"
                 )
                 if self.voice_auto_run:
                     transcribed.then(
@@ -1673,6 +1710,25 @@ class SVLR:
                         outputs=run_svlr_outputs,
                         show_progress=True,
                     )
+            if self.mic_listener is not None:
+                mic_run_token = gr.State(0)
+                gr.Timer(0.25).tick(
+                    fn=self.poll_mic_events,
+                    inputs=mic_run_token,
+                    outputs=[
+                        mic_status,
+                        voice_transcript,
+                        self.user_prompt,
+                        mic_run_token,
+                    ],
+                    show_progress="hidden",
+                )
+                mic_run_token.change(
+                    fn=self.run_svlr,
+                    inputs=self.user_prompt,
+                    outputs=run_svlr_outputs,
+                    show_progress=True,
+                )
 
             run_llm_button.click(
                 fn=self.process_llm_command,
@@ -1810,10 +1866,10 @@ class SVLR:
                 demo.load(self.generate_frames, None, [video_display, depth_display])
             else:
                 demo.load(self.generate_rgb_frames, None, video_display)
-            # Middle-mouse push-to-talk. A JS-only load event: launch(js=...)
+            # Middle click = Run SVLR. A JS-only load event: launch(js=...)
             # did not run in the browser with Gradio 6.20.
             if self.voice_command_enabled:
-                demo.load(fn=None, js=voice_ptt_js(self.voice_auto_run))
+                demo.load(fn=None, js=MIDDLE_CLICK_RUN_JS)
 
         self.demo = demo
         demo.launch(
@@ -2217,6 +2273,22 @@ def parser_args():
             "Run SVLR as soon as a voice command is transcribed, instead of "
             "waiting for the Run SVLR button. Requires --enable-voice-command."
         ),
+    )
+    parser.add_argument(
+        "--voice-mic-button",
+        action="store_true",
+        help=(
+            "Record voice commands with the USB microphone's MUTE button: press "
+            "(green), talk, press (red) to transcribe; a quick double press runs "
+            "SVLR. Keep the microphone muted when idle. Requires "
+            "--enable-voice-command."
+        ),
+    )
+    parser.add_argument(
+        "--voice-mic-device",
+        type=str,
+        default="plughw:CARD=Device",
+        help="ALSA capture device of the USB microphone for --voice-mic-button.",
     )
     parser.add_argument(
         "--debug-rgbd-perception",
@@ -2649,6 +2721,8 @@ def parser_args():
     args = parser.parse_args()
     if args.voice_auto_run and not args.enable_voice_command:
         parser.error("--voice-auto-run requires --enable-voice-command")
+    if args.voice_mic_button and not args.enable_voice_command:
+        parser.error("--voice-mic-button requires --enable-voice-command")
     if args.voice_translate is not None and not args.enable_voice_command:
         parser.error("--voice-translate requires --enable-voice-command")
     args.voice_translate = bool(args.voice_translate)
