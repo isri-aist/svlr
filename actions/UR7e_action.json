@@ -63,15 +63,15 @@
   "eye_in_hand": {
     "camera_frame": "camera_color_optical_frame",
     "translation": {
-      "x": 0.027,
-      "y": 0.063,
-      "z": -0.20
+      "x": 0.01449,
+      "y": 0.06966,
+      "z": 0.01872
     },
     "rotation": {
-      "x": 0.0,
-      "y": 0.0,
-      "z": 1.0,
-      "w": 0.0
+      "x": 0.017431,
+      "y": -0.011319,
+      "z": 0.999784,
+      "w": 0.000988
     },
     "offset": {
       "x": 0.0,
@@ -79,6 +79,12 @@
       "z": 0.0
     }
   },
+  "command_to_tcp_local_m": [
+    0.0,
+    0.0,
+    0.22
+  ],
+
   "actions": [
     {
       "name": "pick_up",
