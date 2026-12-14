@@ -217,7 +217,13 @@ class SceneGraphBuilder:
             evidence.append("support_larger_footprint")
             score += 0.7
 
-        has_spatial_evidence = xy_near or center_in_bbox or bottom_in_bbox or center_in_mask or bottom_in_mask
+        has_spatial_evidence = (
+            xy_near
+            or center_in_bbox
+            or bottom_in_bbox
+            or center_in_mask
+            or bottom_in_mask
+        )
         if not has_spatial_evidence:
             return None
         if not size_ok and not (bottom_in_mask or (center_in_bbox and bottom_in_bbox)):
@@ -232,7 +238,9 @@ class SceneGraphBuilder:
             "evidence": evidence,
         }
 
-    def _looks_like_free_support_candidate(self, geom: dict[str, Any], all_geometries) -> bool:
+    def _looks_like_free_support_candidate(
+        self, geom: dict[str, Any], all_geometries
+    ) -> bool:
         class_label = geom.get("class_label", "")
         if class_label and class_label not in SUPPORT_CLASS_LABELS:
             return False
@@ -243,16 +251,26 @@ class SceneGraphBuilder:
             for other in all_geometries
             if other is not geom and other["bbox_area"] > 0
         ]
-        median_area = float(np.median(other_areas)) if other_areas else geom["bbox_area"]
-        area_ok = geom["bbox_area"] >= median_area * self.config.support_min_bbox_area_ratio
+        median_area = (
+            float(np.median(other_areas)) if other_areas else geom["bbox_area"]
+        )
+        area_ok = (
+            geom["bbox_area"] >= median_area * self.config.support_min_bbox_area_ratio
+        )
 
         other_radii = [
             other["xy_radius_m"]
             for other in all_geometries
             if other is not geom and other["xy_radius_m"] > 0.0
         ]
-        median_radius = float(np.median(other_radii)) if other_radii else geom["xy_radius_m"]
-        footprint_ok = geom["xy_radius_m"] >= median_radius * 1.15 if median_radius > 0.0 else area_ok
+        median_radius = (
+            float(np.median(other_radii)) if other_radii else geom["xy_radius_m"]
+        )
+        footprint_ok = (
+            geom["xy_radius_m"] >= median_radius * 1.15
+            if median_radius > 0.0
+            else area_ok
+        )
 
         if geom["height_m"] > 0.0 and geom["xy_radius_m"] > 0.0:
             flat_enough = geom["height_m"] <= max(0.12, geom["xy_radius_m"] * 0.85)
@@ -263,7 +281,9 @@ class SceneGraphBuilder:
     def _geometry(self, entity) -> dict[str, Any]:
         bbox = self._bbox(entity)
         center_px = self._center_px(entity, bbox)
-        bottom_center_px = ((bbox[0] + bbox[2]) / 2.0, bbox[3]) if bbox is not None else center_px
+        bottom_center_px = (
+            ((bbox[0] + bbox[2]) / 2.0, bbox[3]) if bbox is not None else center_px
+        )
         stats = self._stats(entity)
         q05 = stats.get("q05_m")
         q95 = stats.get("q95_m")
@@ -391,7 +411,10 @@ class SceneGraphBuilder:
 
     def _support_size_ok(self, obj, support):
         if support["bbox_area"] > 0.0 and obj["bbox_area"] > 0.0:
-            if support["bbox_area"] >= obj["bbox_area"] * self.config.support_min_bbox_area_ratio:
+            if (
+                support["bbox_area"]
+                >= obj["bbox_area"] * self.config.support_min_bbox_area_ratio
+            ):
                 return True
         if support["xy_radius_m"] > 0.0 and obj["xy_radius_m"] > 0.0:
             return support["xy_radius_m"] >= obj["xy_radius_m"] * 0.85
@@ -404,9 +427,13 @@ class SceneGraphBuilder:
         if dist <= self.config.near_distance_m:
             rels.append(("near", dist))
         if abs(float(delta[0])) > self.config.lateral_threshold_m:
-            rels.append(("left_of" if delta[0] > 0 else "right_of", abs(float(delta[0]))))
+            rels.append(
+                ("left_of" if delta[0] > 0 else "right_of", abs(float(delta[0])))
+            )
         if abs(float(delta[1])) > self.config.lateral_threshold_m:
-            rels.append(("behind" if delta[1] > 0 else "in_front_of", abs(float(delta[1]))))
+            rels.append(
+                ("behind" if delta[1] > 0 else "in_front_of", abs(float(delta[1])))
+            )
         if abs(float(delta[2])) > self.config.vertical_threshold_m:
             rels.append(("below" if delta[2] > 0 else "above", abs(float(delta[2]))))
         return rels

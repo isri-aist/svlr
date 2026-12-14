@@ -97,9 +97,9 @@ def test_the_shared_matrix_is_what_camera_to_robot_applies(camera):
     camera_point = np.array([0.05, -0.02, 0.42], dtype=float)
 
     base_camera = camera._base_from_camera_matrix()
-    through_matrix = (
-        base_camera @ np.array([*camera_point, 1.0], dtype=float)
-    )[:3] + camera._eye_in_hand_offset()
+    through_matrix = (base_camera @ np.array([*camera_point, 1.0], dtype=float))[
+        :3
+    ] + camera._eye_in_hand_offset()
 
     assert camera.camera_to_robot(list(camera_point))[:3] == pytest.approx(
         through_matrix
@@ -184,9 +184,7 @@ def test_a_command_pose_is_reordered_before_it_seeds_robot_last_pose():
     assert _pose_to_matrix(seeded)[:3, :3] == pytest.approx(np.eye(3), abs=1e-12)
 
 
-@pytest.mark.parametrize(
-    "robot_name", ["PANDA", "RMBENCH", "UR10", "SO100"]
-)
+@pytest.mark.parametrize("robot_name", ["PANDA", "RMBENCH", "UR10", "SO100"])
 def test_every_profile_seeds_a_usable_pose(robot_name):
     command = read_robot_json(robot_name)["init_pose"]["pos_end_effector"]
 

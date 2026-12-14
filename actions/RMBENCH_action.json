@@ -19,8 +19,14 @@
   },
   "place_approach_height_m": 0.08,
   "workspace_bounds_m": {
-    "x": [-0.32, 0.32],
-    "y": [-0.28, 0.10]
+    "x": [
+      -0.32,
+      0.32
+    ],
+    "y": [
+      -0.28,
+      0.1
+    ]
   },
   "grasp_affordance_geometry": {
     "source": "franka-panda URDF joint limits and collision finger mesh",

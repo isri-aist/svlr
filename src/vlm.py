@@ -47,6 +47,7 @@ COLOR_DESCRIPTOR_TOKENS = {
 
 COLORABLE_ALLOWED_LABELS = {"cube", "pad", "mat"}
 
+
 class VLM:
     def __init__(
         self,
@@ -110,7 +111,9 @@ class VLM:
     def candidates_from_file(path: str) -> List[str]:
         candidate_path = Path(path).expanduser()
         if not candidate_path.exists():
-            raise FileNotFoundError(f"VLM candidate object file not found: {candidate_path}")
+            raise FileNotFoundError(
+                f"VLM candidate object file not found: {candidate_path}"
+            )
 
         text = candidate_path.read_text(encoding="utf-8")
         if candidate_path.suffix.lower() == ".json":
@@ -153,9 +156,7 @@ class VLM:
     ) -> str:
         allowed_labels = ", ".join(candidate_objects)
         allowed_line = (
-            f"Allowed labels: {allowed_labels}.\n\n"
-            if allowed_labels
-            else ""
+            f"Allowed labels: {allowed_labels}.\n\n" if allowed_labels else ""
         )
         known_names = VLM._normalize_candidates(known_object_names)
         known_objects_block = ""
@@ -219,16 +220,19 @@ class VLM:
             return exact[norm_name]
 
         colorable = {
-            self._normalize_label_for_match(label)
-            for label in COLORABLE_ALLOWED_LABELS
+            self._normalize_label_for_match(label) for label in COLORABLE_ALLOWED_LABELS
         }
-        for allowed_norm, allowed_label in sorted(allowed, key=lambda item: len(item[0]), reverse=True):
+        for allowed_norm, allowed_label in sorted(
+            allowed, key=lambda item: len(item[0]), reverse=True
+        ):
             if allowed_norm in colorable:
                 continue
             if not norm_name.endswith(f" {allowed_norm}"):
                 continue
             prefix = norm_name[: -len(allowed_norm)].strip()
-            if prefix and all(token in COLOR_DESCRIPTOR_TOKENS for token in prefix.split()):
+            if prefix and all(
+                token in COLOR_DESCRIPTOR_TOKENS for token in prefix.split()
+            ):
                 return allowed_label
         return name
 
@@ -238,7 +242,8 @@ class VLM:
         kept = [
             token
             for token in tokens
-            if token.strip().lower().strip(".,:;()[]{}") not in SPATIAL_DESCRIPTOR_TOKENS
+            if token.strip().lower().strip(".,:;()[]{}")
+            not in SPATIAL_DESCRIPTOR_TOKENS
         ]
         cleaned = " ".join(kept).strip()
         return cleaned or str(name or "").strip()
@@ -263,9 +268,7 @@ class VLM:
         ).rstrip("/")
         schema = {
             "type": "object",
-            "properties": {
-                "objects": {"type": "array", "items": {"type": "string"}}
-            },
+            "properties": {"objects": {"type": "array", "items": {"type": "string"}}},
             "required": ["objects"],
             "additionalProperties": False,
         }

@@ -111,7 +111,10 @@ def test_replay_resolves_an_alias_to_the_same_object(replay, numbercard_prompt):
     scene = replay.scene(numbercard_prompt)
     aliased = answer(("pick_up", ["left numbercard"]))
     executable = answer(("pick_up", ["left numbercard 1"]))
-    assert replay.replay(scene, aliased).actions == replay.replay(scene, executable).actions
+    assert (
+        replay.replay(scene, aliased).actions
+        == replay.replay(scene, executable).actions
+    )
 
 
 def test_replay_is_independent_between_calls(replay, numbercard_prompt):
@@ -169,7 +172,10 @@ def test_alias_wording_matches_the_golden(replay, numbercard_prompt):
         ("pick_and_place", ["middle numbercard", "green cube"]),
         ("pick_and_place", ["right numbercard", "red cube"]),
         ("pick_and_place", ["right numbercard", "right numbercard 1 initial position"]),
-        ("pick_and_place", ["middle numbercard", "middle numbercard 1 initial position"]),
+        (
+            "pick_and_place",
+            ["middle numbercard", "middle numbercard 1 initial position"],
+        ),
         ("pick_and_place", ["left numbercard", "left numbercard 1 initial position"]),
     )
     comparison = compare_answers(numbercard_prompt, COVER_EXPECTED, aliased, replay)
@@ -219,12 +225,16 @@ def test_a_different_spatial_role_is_not_a_match(replay, indexed_prompt):
 
 def test_a_reordered_plan_is_not_a_match(replay, numbercard_prompt):
     reordered = json.dumps(list(reversed(json.loads(COVER_EXPECTED))))
-    assert not compare_answers(numbercard_prompt, COVER_EXPECTED, reordered, replay).matched
+    assert not compare_answers(
+        numbercard_prompt, COVER_EXPECTED, reordered, replay
+    ).matched
 
 
 def test_a_missing_step_is_not_a_match(replay, numbercard_prompt):
     shorter = json.dumps(json.loads(COVER_EXPECTED)[:-1])
-    assert not compare_answers(numbercard_prompt, COVER_EXPECTED, shorter, replay).matched
+    assert not compare_answers(
+        numbercard_prompt, COVER_EXPECTED, shorter, replay
+    ).matched
 
 
 def test_a_slot_is_not_the_object_itself(replay, numbercard_prompt):
@@ -246,7 +256,9 @@ def test_a_different_action_is_not_a_match(replay, numbercard_prompt):
 
 
 def test_an_unparseable_answer_is_not_a_match(replay, numbercard_prompt):
-    comparison = compare_answers(numbercard_prompt, COVER_EXPECTED, "sorry, I cannot", replay)
+    comparison = compare_answers(
+        numbercard_prompt, COVER_EXPECTED, "sorry, I cannot", replay
+    )
     assert not comparison.matched
     assert "no executable action" in comparison.reason
 
@@ -314,16 +326,22 @@ def test_resolved_plan_signature_separates_acceptance_from_rejection():
 def pad_prompt() -> str:
     """put_back_block-style scene: four pads whose centre is a destination."""
 
-    entities = [make_entity("red button", base_name="button", pixel_x=500.0)] + [
-        make_entity(
-            f"blue_pad_{index + 1}",
-            base_name="pad",
-            source_name="blue pad",
-            pixel_x=100.0 + 40.0 * index,
-        )
-        for index in range(4)
-    ] + [make_entity("red cube", base_name="cube", pixel_x=300.0)]
-    return build_prompt(entities, "put the block in the centre, press the button, put it back")
+    entities = (
+        [make_entity("red button", base_name="button", pixel_x=500.0)]
+        + [
+            make_entity(
+                f"blue_pad_{index + 1}",
+                base_name="pad",
+                source_name="blue pad",
+                pixel_x=100.0 + 40.0 * index,
+            )
+            for index in range(4)
+        ]
+        + [make_entity("red cube", base_name="cube", pixel_x=300.0)]
+    )
+    return build_prompt(
+        entities, "put the block in the centre, press the button, put it back"
+    )
 
 
 PAD_EXPECTED = answer(
@@ -355,7 +373,7 @@ def test_a_relabelled_group_center_is_the_same_destination(replay, pad_prompt):
 
 
 def test_a_spelled_out_count_is_refused_by_the_resolver(replay, pad_prompt):
-    """"center of the four blue pads" does not reach the robot.
+    """ "center of the four blue pads" does not reach the robot.
 
     ``_parse_group_center_text`` only reads a digit as the count, so "four"
     stays part of the group text and then matches no object. The plan is

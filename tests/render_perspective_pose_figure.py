@@ -139,22 +139,59 @@ def main(output: Path):
         axis.axis("off")
 
     handles = [
-        plt.Line2D([], [], marker="o", color=TRUTH_COLOR, markerfacecolor="none",
-                   markersize=11, mew=2.2, linestyle="", label="true object center"),
-        plt.Line2D([], [], marker="x", color=OLD_COLOR, markersize=10, mew=2.5,
-                   linestyle="", label="whole-mask average (before)"),
-        plt.Line2D([], [], marker="P", color=NEW_COLOR, markersize=11,
-                   linestyle="", label="top-surface pose (after)"),
-        plt.Line2D([], [], marker="*", color=GRASP_COLOR, markersize=15,
-                   linestyle="", label="narrow-section grasp override"),
+        plt.Line2D(
+            [],
+            [],
+            marker="o",
+            color=TRUTH_COLOR,
+            markerfacecolor="none",
+            markersize=11,
+            mew=2.2,
+            linestyle="",
+            label="true object center",
+        ),
+        plt.Line2D(
+            [],
+            [],
+            marker="x",
+            color=OLD_COLOR,
+            markersize=10,
+            mew=2.5,
+            linestyle="",
+            label="whole-mask average (before)",
+        ),
+        plt.Line2D(
+            [],
+            [],
+            marker="P",
+            color=NEW_COLOR,
+            markersize=11,
+            linestyle="",
+            label="top-surface pose (after)",
+        ),
+        plt.Line2D(
+            [],
+            [],
+            marker="*",
+            color=GRASP_COLOR,
+            markersize=15,
+            linestyle="",
+            label="narrow-section grasp override",
+        ),
     ]
     figure.legend(
-        handles=handles, loc="upper center", ncol=4, frameon=False, fontsize=11,
+        handles=handles,
+        loc="upper center",
+        ncol=4,
+        frameon=False,
+        fontsize=11,
         bbox_to_anchor=(0.5, 0.995),
     )
     figure.suptitle(
         "Perspective skew correction — camera at [0, -0.60, 0.50] m looking at the origin",
-        fontsize=13, fontweight="bold", y=0.955,
+        fontsize=13,
+        fontweight="bold",
+        y=0.955,
     )
     figure.tight_layout(rect=(0, 0, 1, 0.925), h_pad=3.0)
     output.parent.mkdir(parents=True, exist_ok=True)

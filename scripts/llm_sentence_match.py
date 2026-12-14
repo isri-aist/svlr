@@ -151,7 +151,9 @@ class Vocabulary:
         canonical_key = " ".join(canonical_tokens(canonical))
         if not key or not canonical_key:
             return
-        self.tokens_by_canonical.setdefault(canonical_key, frozenset(canonical_key.split()))
+        self.tokens_by_canonical.setdefault(
+            canonical_key, frozenset(canonical_key.split())
+        )
         if key in self.ambiguous_keys:
             return
         existing = self.canonical_by_key.get(key)
@@ -167,7 +169,9 @@ class Vocabulary:
     def ambiguity(self, tokens: set[str]) -> int:
         """How many declared objects this token set could stand for."""
 
-        return sum(1 for declared in self.tokens_by_canonical.values() if tokens <= declared)
+        return sum(
+            1 for declared in self.tokens_by_canonical.values() if tokens <= declared
+        )
 
 
 # "Environment Description:" lists one bullet per object; "Observed object
@@ -230,7 +234,9 @@ def canonical_phrase(text: str, vocabulary: Vocabulary | None = None) -> str:
     return f"{key} {suffix}".strip() if suffix else key
 
 
-def phrases_match(actual: str, expected: str, vocabulary: Vocabulary | None = None) -> bool:
+def phrases_match(
+    actual: str, expected: str, vocabulary: Vocabulary | None = None
+) -> bool:
     """True when two parameter strings name the same thing."""
 
     actual_key = canonical_phrase(actual, vocabulary)
@@ -240,7 +246,9 @@ def phrases_match(actual: str, expected: str, vocabulary: Vocabulary | None = No
     return _loose_match(actual_key, expected_key, vocabulary)
 
 
-def _loose_match(actual_key: str, expected_key: str, vocabulary: Vocabulary | None) -> bool:
+def _loose_match(
+    actual_key: str, expected_key: str, vocabulary: Vocabulary | None
+) -> bool:
     """Forgive a dropped descriptive word, nothing else.
 
     Only reached for phrases the vocabulary could not resolve -- chiefly the
@@ -278,7 +286,9 @@ def _loose_match(actual_key: str, expected_key: str, vocabulary: Vocabulary | No
     return True
 
 
-def plans_match(actual: Any, expected: Any, vocabulary: Vocabulary | None = None) -> bool:
+def plans_match(
+    actual: Any, expected: Any, vocabulary: Vocabulary | None = None
+) -> bool:
     """Compare two parsed action plans, matching parameter strings by sentence.
 
     Structure stays strict: same number of actions, in the same order, with the
@@ -290,7 +300,9 @@ def plans_match(actual: Any, expected: Any, vocabulary: Vocabulary | None = None
     return _values_match(actual, expected, vocabulary, None)
 
 
-def _values_match(actual: Any, expected: Any, vocabulary: Vocabulary | None, key: str | None) -> bool:
+def _values_match(
+    actual: Any, expected: Any, vocabulary: Vocabulary | None, key: str | None
+) -> bool:
     if isinstance(expected, list):
         if not isinstance(actual, list) or len(actual) != len(expected):
             return False
@@ -300,7 +312,9 @@ def _values_match(actual: Any, expected: Any, vocabulary: Vocabulary | None, key
     if isinstance(expected, dict):
         if not isinstance(actual, dict) or set(actual) != set(expected):
             return False
-        return all(_values_match(actual[k], expected[k], vocabulary, k) for k in expected)
+        return all(
+            _values_match(actual[k], expected[k], vocabulary, k) for k in expected
+        )
     if isinstance(expected, str) and isinstance(actual, str):
         if key == "action":
             # A closed vocabulary the prompt lists verbatim: forgive case and

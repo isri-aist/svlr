@@ -50,9 +50,7 @@ def entity_height_m(entity) -> float | None:
 
     affordance = stats.get("grasp_affordance", {})
     surface_model = (
-        affordance.get("surface_model", {})
-        if isinstance(affordance, dict)
-        else {}
+        affordance.get("surface_model", {}) if isinstance(affordance, dict) else {}
     )
     if isinstance(surface_model, dict):
         return _valid_height(surface_model.get("observation_z_extent_m"))

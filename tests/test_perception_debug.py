@@ -63,9 +63,7 @@ def test_overlay_label_prefers_the_effective_pick_position():
 def test_overlay_omits_invalid_robot_position():
     renderer = PerceptionOverlayRenderer()
 
-    assert renderer._label_lines(_entity(None), 1) == [
-        "1. elongated object 0.91"
-    ]
+    assert renderer._label_lines(_entity(None), 1) == ["1. elongated object 0.91"]
     assert renderer._label_lines(_entity([np.nan, 0.0, 0.0]), 1) == [
         "1. elongated object 0.91"
     ]

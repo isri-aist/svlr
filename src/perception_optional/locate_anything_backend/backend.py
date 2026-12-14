@@ -50,7 +50,9 @@ class LocateAnythingBackend:
         self.temperature = float(temperature)
         self.max_new_tokens = int(max_new_tokens)
         self.timeout = float(timeout)
-        self.mask_backend = str(mask_backend or "sam2").strip().lower().replace("-", "_")
+        self.mask_backend = (
+            str(mask_backend or "sam2").strip().lower().replace("-", "_")
+        )
         self.sam2_repo_path = sam2_repo_path
         self.sam2_checkpoint = sam2_checkpoint
         self.sam2_config = sam2_config
@@ -70,7 +72,9 @@ class LocateAnythingBackend:
         if self.provider not in {"http", "local"}:
             raise ValueError("LocateAnything provider must be 'http' or 'local'.")
         if self.mask_backend not in {"none", "sam2", "sam3"}:
-            raise ValueError("LocateAnything mask_backend must be 'none', 'sam2', or 'sam3'.")
+            raise ValueError(
+                "LocateAnything mask_backend must be 'none', 'sam2', or 'sam3'."
+            )
 
     def predict_references(
         self,
@@ -148,7 +152,11 @@ class LocateAnythingBackend:
         kwargs = {"trust_remote_code": True}
         self._tokenizer = AutoTokenizer.from_pretrained(self.model, **kwargs)
         self._processor = AutoProcessor.from_pretrained(self.model, **kwargs)
-        dtype = torch.float16 if self.device.startswith("cuda") and torch.cuda.is_available() else None
+        dtype = (
+            torch.float16
+            if self.device.startswith("cuda") and torch.cuda.is_available()
+            else None
+        )
         model_kwargs = dict(kwargs)
         if dtype is not None:
             model_kwargs["torch_dtype"] = dtype
@@ -225,9 +233,8 @@ class LocateAnythingBackend:
     def _build_prompt(self, reference: str, candidate_objects: list[str]) -> str:
         candidate_text = ""
         if candidate_objects:
-            candidate_text = (
-                "\nAllowed broad object labels: "
-                + ", ".join(str(item).strip() for item in candidate_objects if str(item).strip())
+            candidate_text = "\nAllowed broad object labels: " + ", ".join(
+                str(item).strip() for item in candidate_objects if str(item).strip()
             )
         return (
             "Locate exactly one visible object matching this reference. "
@@ -236,7 +243,9 @@ class LocateAnythingBackend:
             f"coordinates from 0 to 1000.\nReference: {reference}{candidate_text}"
         )
 
-    def _attach_masks(self, image_pil: Image.Image, detections: list[dict[str, Any]]) -> None:
+    def _attach_masks(
+        self, image_pil: Image.Image, detections: list[dict[str, Any]]
+    ) -> None:
         if self.mask_backend == "none" or not detections:
             return
         boxes = [det["bbox"] for det in detections]
@@ -244,10 +253,14 @@ class LocateAnythingBackend:
         for det, mask in zip(detections, masks):
             det["mask"] = mask
 
-    def _masks_from_boxes(self, image_pil: Image.Image, boxes: list[list[float]]) -> list[np.ndarray]:
+    def _masks_from_boxes(
+        self, image_pil: Image.Image, boxes: list[list[float]]
+    ) -> list[np.ndarray]:
         if self.mask_backend == "sam2":
             if self._masker is None:
-                from src.perception_optional.box_masking.sam2_box_masker import SAM2BoxMasker
+                from src.perception_optional.box_masking.sam2_box_masker import (
+                    SAM2BoxMasker,
+                )
 
                 self._masker = SAM2BoxMasker(
                     repo_path=self.sam2_repo_path,
@@ -300,7 +313,11 @@ class LocateAnythingBackend:
         )
         boxes = []
         for match in pattern.finditer(str(text or "")):
-            boxes.append(LocateAnythingBackend._scale_box([float(v) for v in match.groups()], width, height))
+            boxes.append(
+                LocateAnythingBackend._scale_box(
+                    [float(v) for v in match.groups()], width, height
+                )
+            )
         return boxes
 
     @staticmethod
@@ -350,7 +367,9 @@ class LocateAnythingBackend:
         return values
 
     @staticmethod
-    def _sanitize_box(box: list[float], width: int, height: int) -> tuple[float, float, float, float]:
+    def _sanitize_box(
+        box: list[float], width: int, height: int
+    ) -> tuple[float, float, float, float]:
         x0, y0, x1, y1 = [float(value) for value in box[:4]]
         x0, x1 = sorted((x0, x1))
         y0, y1 = sorted((y0, y1))
@@ -365,7 +384,9 @@ class LocateAnythingBackend:
         for item in data.get("detections", []):
             det = dict(item)
             mask_b64 = det.pop("mask_npy_b64", None)
-            det["mask"] = self._npy_from_b64(mask_b64).astype(np.uint8) if mask_b64 else None
+            det["mask"] = (
+                self._npy_from_b64(mask_b64).astype(np.uint8) if mask_b64 else None
+            )
             detections.append(det)
         return {"detections": detections, "raw_response": data.get("raw_response", "")}
 

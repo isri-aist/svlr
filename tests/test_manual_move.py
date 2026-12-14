@@ -111,12 +111,14 @@ def test_manual_waypoint_applies_the_offset_and_the_reachable_range_clamp():
     assert "gripper" not in waypoint[0]
 
     minimum, maximum = actions.command_z_bounds_m
-    assert actions.low_level_go_world_point([0.45, 0.05, -5.0])[0][
-        "pos_end_effector"
-    ][2] == minimum
-    assert actions.low_level_go_world_point([0.45, 0.05, 5.0])[0][
-        "pos_end_effector"
-    ][2] == maximum
+    assert (
+        actions.low_level_go_world_point([0.45, 0.05, -5.0])[0]["pos_end_effector"][2]
+        == minimum
+    )
+    assert (
+        actions.low_level_go_world_point([0.45, 0.05, 5.0])[0]["pos_end_effector"][2]
+        == maximum
+    )
 
 
 def test_click_moves_to_the_dense_world_point_under_the_pixel():
@@ -144,12 +146,13 @@ def test_click_falls_back_to_single_pixel_depth_without_a_dense_cloud():
 
     status = instance.move_to_clicked_pixel(True, 0.02, _Select([160, 120]))
 
-    assert instance.controller.perception.robot_camera.projection_depths == pytest.approx(
-        [0.42]
+    assert (
+        instance.controller.perception.robot_camera.projection_depths
+        == pytest.approx([0.42])
     )
-    assert instance.camera_controller.sent[0][0]["pos_end_effector"][:3] == pytest.approx(
-        [0.30, 0.10, 0.22]
-    )
+    assert instance.camera_controller.sent[0][0]["pos_end_effector"][
+        :3
+    ] == pytest.approx([0.30, 0.10, 0.22])
     assert "single-pixel depth" in status
 
 

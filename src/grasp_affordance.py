@@ -341,9 +341,7 @@ def analyze_grasp_affordance_mask(
             "valid_object_points": int(np.count_nonzero(valid)),
             "observation_z_q01_m": float(observed_z_q01),
             "observation_z_q99_m": float(observed_z_q99),
-            "observation_z_extent_m": float(
-                max(0.0, observed_z_q99 - observed_z_q01)
-            ),
+            "observation_z_extent_m": float(max(0.0, observed_z_q99 - observed_z_q01)),
             "horizontal_surfaces": surface_records,
         },
         "components": components,

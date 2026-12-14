@@ -73,9 +73,7 @@ def make_entity(
             "selected": {
                 "reliable": True,
                 "top_surface_z_m": top_z,
-                "proposed_grasp_pose": {
-                    "tcp_position_world_m": list(affordance_tcp)
-                },
+                "proposed_grasp_pose": {"tcp_position_world_m": list(affordance_tcp)},
             },
         }
     elif support_plane_z is not None:
@@ -340,7 +338,9 @@ def test_transport_height_clears_the_tallest_other_object(robot):
         affordance_tcp=(0.30, 0.10, 0.05),
         top_surface_z=0.05,
     )
-    tall = make_entity("tall obstacle", (0.0, 0.0, 0.9), height_m=0.10, top_surface_z=0.9)
+    tall = make_entity(
+        "tall obstacle", (0.0, 0.0, 0.9), height_m=0.10, top_surface_z=0.9
+    )
     with_scene(robot, [held, tall])
     transient = robot._prepare_transient_held_geometry(held)
 

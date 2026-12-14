@@ -71,7 +71,9 @@ class VisualReferenceParser:
                 continue
             values.append(norm)
             seen.add(norm)
-        return sorted(values, key=lambda text: (len(text.split()), len(text)), reverse=True)
+        return sorted(
+            values, key=lambda text: (len(text.split()), len(text)), reverse=True
+        )
 
     def parse(self, entity) -> VisualReference:
         raw_name = str(getattr(entity, "name", "") or "").strip()
@@ -212,6 +214,7 @@ SUPPORT_CLASS_LABELS = {
     "shelf",
 }
 
+
 def reference_classes_allow_overlap(first_class: str, second_class: str) -> bool:
     """Allow one support/container and one carried object to share pixels."""
     first = str(first_class or "").strip()
@@ -239,11 +242,19 @@ class CandidateAssigner:
         ranked_x, ranked_y = self._rank_maps(candidates)
 
         def pair_score(ref: VisualReference, candidate: DetectionCandidate) -> float:
-            spatial = self.spatial_score(ref, candidate, ranked_x, ranked_y, image_width, image_height)
+            spatial = self.spatial_score(
+                ref, candidate, ranked_x, ranked_y, image_width, image_height
+            )
             color = color_match_score(candidate, ref.color)
             return 3.0 * spatial + 1.5 * color + 0.5 * float(candidate.score)
 
-        return self._best_assignment(refs, candidates, pair_score, max_permutation_refs=6, max_permutation_candidates=8)
+        return self._best_assignment(
+            refs,
+            candidates,
+            pair_score,
+            max_permutation_refs=6,
+            max_permutation_candidates=8,
+        )
 
     def assign_text_prompt_global(
         self,
@@ -309,14 +320,12 @@ class CandidateAssigner:
             selected: list[tuple[int, float, DetectionCandidate]],
         ) -> bool:
             for selected_ref_idx, _score, selected_candidate in selected:
-                same_class_containment = (
-                    refs[ref_idx].class_label
-                    == refs[selected_ref_idx].class_label
-                    and candidates_share_same_region(
-                        candidate,
-                        selected_candidate,
-                        include_containment=True,
-                    )
+                same_class_containment = refs[ref_idx].class_label == refs[
+                    selected_ref_idx
+                ].class_label and candidates_share_same_region(
+                    candidate,
+                    selected_candidate,
+                    include_containment=True,
                 )
                 if same_class_containment:
                     return True
@@ -342,7 +351,9 @@ class CandidateAssigner:
                 return
             if order_pos >= len(search_order):
                 key = (len(selected_pairs), total_score)
-                if key[0] > best_key[0] or (key[0] == best_key[0] and key[1] > best_key[1]):
+                if key[0] > best_key[0] or (
+                    key[0] == best_key[0] and key[1] > best_key[1]
+                ):
                     best_key = key
                     best_pairs = list(selected_pairs)
                 return
@@ -368,7 +379,9 @@ class CandidateAssigner:
         dfs(0, [], [], 0.0)
         return [
             AssignedDetection(refs[ref_idx], candidate, score)
-            for ref_idx, score, candidate in sorted(best_pairs, key=lambda item: item[0])
+            for ref_idx, score, candidate in sorted(
+                best_pairs, key=lambda item: item[0]
+            )
         ]
 
     def assign_reference_grounding(
@@ -400,7 +413,9 @@ class CandidateAssigner:
             if not (exact or canonical or class_match):
                 return float("-inf")
 
-            spatial = self.spatial_score(ref, candidate, ranked_x, ranked_y, image_width, image_height)
+            spatial = self.spatial_score(
+                ref, candidate, ranked_x, ranked_y, image_width, image_height
+            )
             return (
                 6.0 * exact
                 + 4.0 * canonical
@@ -410,7 +425,13 @@ class CandidateAssigner:
                 + 0.5 * float(candidate.score)
             )
 
-        return self._best_assignment(refs, candidates, pair_score, max_permutation_refs=7, max_permutation_candidates=10)
+        return self._best_assignment(
+            refs,
+            candidates,
+            pair_score,
+            max_permutation_refs=7,
+            max_permutation_candidates=10,
+        )
 
     def _text_prompt_pair_score(
         self,
@@ -460,11 +481,11 @@ class CandidateAssigner:
         # echoed color can make a red button queried as "red cube" outrank the
         # stronger, correctly queried button detection of the same mask.
         generic_color_fallback = bool(
-            ref.color
-            and prompt == ref.class_label
-            and prompt != ref.canonical_prompt
+            ref.color and prompt == ref.class_label and prompt != ref.canonical_prompt
         )
-        image_color = color_match_score(candidate, ref.color) if generic_color_fallback else 0.0
+        image_color = (
+            color_match_score(candidate, ref.color) if generic_color_fallback else 0.0
+        )
         geometry = self.geometry_compatibility_score(ref, candidate)
         return (
             6.0 * exact
@@ -514,8 +535,7 @@ class CandidateAssigner:
                 continue
             if any(
                 (
-                    refs[ref_idx].class_label
-                    == refs[selected_ref_idx].class_label
+                    refs[ref_idx].class_label == refs[selected_ref_idx].class_label
                     and candidates_share_same_region(
                         candidate,
                         selected_candidate,
@@ -529,9 +549,7 @@ class CandidateAssigner:
                             refs[ref_idx].class_label,
                             refs[selected_ref_idx].class_label,
                         )
-                        or candidates_share_same_region(
-                            candidate, selected_candidate
-                        )
+                        or candidates_share_same_region(candidate, selected_candidate)
                     )
                 )
                 for selected_ref_idx, _selected_score, selected_candidate in selected_pairs
@@ -542,13 +560,19 @@ class CandidateAssigner:
 
         return [
             AssignedDetection(refs[ref_idx], candidate, score)
-            for ref_idx, score, candidate in sorted(selected_pairs, key=lambda item: item[0])
+            for ref_idx, score, candidate in sorted(
+                selected_pairs, key=lambda item: item[0]
+            )
         ]
 
     @staticmethod
     def _rank_maps(candidates: list[DetectionCandidate]):
-        sorted_x = sorted(candidates, key=lambda c: (c.center[0], c.center[1], -c.score))
-        sorted_y = sorted(candidates, key=lambda c: (c.center[1], c.center[0], -c.score))
+        sorted_x = sorted(
+            candidates, key=lambda c: (c.center[0], c.center[1], -c.score)
+        )
+        sorted_y = sorted(
+            candidates, key=lambda c: (c.center[1], c.center[0], -c.score)
+        )
         ranked_x = {id(candidate): idx for idx, candidate in enumerate(sorted_x)}
         ranked_y = {id(candidate): idx for idx, candidate in enumerate(sorted_y)}
         return ranked_x, ranked_y
@@ -579,7 +603,9 @@ class CandidateAssigner:
             if len(ranked_x) >= 3:
                 middle_rank = (len(ranked_x) - 1) / 2.0
                 return 1.0 - min(1.0, abs(rank_x - middle_rank) / max(1.0, middle_rank))
-            return 1.0 - min(1.0, abs(cx - image_width / 2.0) / max(1.0, image_width / 2.0))
+            return 1.0 - min(
+                1.0, abs(cx - image_width / 2.0) / max(1.0, image_width / 2.0)
+            )
         if spatial in {"top", "upper", "front"}:
             return 1.0 - (rank_y / n_y if n_y else 0.0)
         if spatial in {"bottom", "lower", "back"}:
@@ -627,7 +653,10 @@ class CandidateAssigner:
         best_score = float("-inf")
         candidate_indices = list(range(len(candidates)))
 
-        if len(refs) <= max_permutation_refs and len(candidates) <= max_permutation_candidates:
+        if (
+            len(refs) <= max_permutation_refs
+            and len(candidates) <= max_permutation_candidates
+        ):
             for perm in itertools.permutations(candidate_indices, max_refs):
                 total = 0.0
                 valid = True
@@ -648,7 +677,11 @@ class CandidateAssigner:
                     (float(pair_score(ref, candidate)), candidate)
                     for candidate in remaining
                 ]
-                scored = [(score, candidate) for score, candidate in scored if np.isfinite(score)]
+                scored = [
+                    (score, candidate)
+                    for score, candidate in scored
+                    if np.isfinite(score)
+                ]
                 if not scored:
                     continue
                 _score, chosen = max(scored, key=lambda item: item[0])

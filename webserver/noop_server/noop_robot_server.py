@@ -90,7 +90,9 @@ def npy_b64(array: np.ndarray) -> str:
 
 
 def jpeg_b64(image_bgr: np.ndarray, quality: int) -> str:
-    ok, jpg = cv.imencode(".jpg", image_bgr, [int(cv.IMWRITE_JPEG_QUALITY), int(quality)])
+    ok, jpg = cv.imencode(
+        ".jpg", image_bgr, [int(cv.IMWRITE_JPEG_QUALITY), int(quality)]
+    )
     if not ok:
         raise RuntimeError("failed to JPEG-encode the colour frame")
     return base64.b64encode(jpg.tobytes()).decode("ascii")
@@ -124,14 +126,20 @@ class NoopRobotService:
         """
         with self.lock:
             if self.busy:
-                return {"ok": False, "busy": True, "detail": "robot is already executing an action"}
+                return {
+                    "ok": False,
+                    "busy": True,
+                    "detail": "robot is already executing an action",
+                }
             self.busy = True
             self.end_action = False
             self.last_error = ""
             self.action_count += 1
             self.last_action = dict(action)
 
-        threading.Thread(target=self.execute_action, args=(dict(action),), daemon=True).start()
+        threading.Thread(
+            target=self.execute_action, args=(dict(action),), daemon=True
+        ).start()
         return {"ok": True, "accepted": True, "end_action": False}
 
     def execute_action(self, action: dict[str, Any]) -> None:
@@ -151,13 +159,19 @@ class NoopRobotService:
 
     def execute_pose(self, action: dict[str, Any]) -> None:
         """NOOP: replace with the real motion command + settling wait."""
-        command = action.get("pos_end_effector") or action.get("pose") or action.get("target_pose")
+        command = (
+            action.get("pos_end_effector")
+            or action.get("pose")
+            or action.get("target_pose")
+        )
         if command is None:
             return  # gripper-only action: the arm must not move
 
         pose = command_pose_to_measured_pose(command)
         if pose is None:
-            raise ValueError(f"pos_end_effector must be 7 floats [x,y,z,qw,qx,qy,qz], got {command!r}")
+            raise ValueError(
+                f"pos_end_effector must be 7 floats [x,y,z,qw,qx,qy,qz], got {command!r}"
+            )
 
         time.sleep(max(0.0, float(self.args.action_duration)))
         with self.lock:
@@ -165,7 +179,9 @@ class NoopRobotService:
 
     def execute_gripper(self, action: dict[str, Any]) -> None:
         """NOOP: replace with the real open/close + width settling wait."""
-        width = normalize_gripper_width(action.get("gripper"), float(self.args.gripper_open_width))
+        width = normalize_gripper_width(
+            action.get("gripper"), float(self.args.gripper_open_width)
+        )
         if width is None:
             return
 
@@ -178,7 +194,11 @@ class NoopRobotService:
     def robot_pose(self) -> dict[str, Any]:
         """NOOP: replace `self.pose` with a fresh read of the measured TCP."""
         with self.lock:
-            return {"ok": True, "pose": list(self.pose), "gripper": self.gripper_width_m}
+            return {
+                "ok": True,
+                "pose": list(self.pose),
+                "gripper": self.gripper_width_m,
+            }
 
     def end_action_status(self) -> dict[str, Any]:
         with self.lock:
@@ -328,22 +348,47 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--port", type=int, default=65500, help="bind port (default: 65500)")
     p.add_argument("--robot-name", default="PANDA", help="label reported by /status")
 
-    p.add_argument("--action-duration", type=float, default=0.5,
-                   help="simulated seconds a motion takes before end_action flips (default: 0.5)")
-    p.add_argument("--gripper-duration", type=float, default=0.3,
-                   help="simulated seconds a gripper command takes (default: 0.3)")
-    p.add_argument("--gripper-open-width", type=float, default=0.08,
-                   help="fully open width in metres (default: 0.08, the Panda hand)")
+    p.add_argument(
+        "--action-duration",
+        type=float,
+        default=0.5,
+        help="simulated seconds a motion takes before end_action flips (default: 0.5)",
+    )
+    p.add_argument(
+        "--gripper-duration",
+        type=float,
+        default=0.3,
+        help="simulated seconds a gripper command takes (default: 0.3)",
+    )
+    p.add_argument(
+        "--gripper-open-width",
+        type=float,
+        default=0.08,
+        help="fully open width in metres (default: 0.08, the Panda hand)",
+    )
 
     p.add_argument("--width", type=int, default=640, help="synthetic frame width")
     p.add_argument("--height", type=int, default=480, help="synthetic frame height")
-    p.add_argument("--depth-m", type=float, default=0.5,
-                   help="constant depth of the synthetic plane, in metres (default: 0.5)")
-    p.add_argument("--no-depth", action="store_true",
-                   help="serve colour only, as an RGB camera would")
-    p.add_argument("--fx", type=float, default=0.0, help="focal x in pixels (default: image width)")
-    p.add_argument("--fy", type=float, default=0.0, help="focal y in pixels (default: image width)")
-    p.add_argument("--jpeg-quality", type=int, default=90, help="colour JPEG quality (default: 90)")
+    p.add_argument(
+        "--depth-m",
+        type=float,
+        default=0.5,
+        help="constant depth of the synthetic plane, in metres (default: 0.5)",
+    )
+    p.add_argument(
+        "--no-depth",
+        action="store_true",
+        help="serve colour only, as an RGB camera would",
+    )
+    p.add_argument(
+        "--fx", type=float, default=0.0, help="focal x in pixels (default: image width)"
+    )
+    p.add_argument(
+        "--fy", type=float, default=0.0, help="focal y in pixels (default: image width)"
+    )
+    p.add_argument(
+        "--jpeg-quality", type=int, default=90, help="colour JPEG quality (default: 90)"
+    )
     return p.parse_args()
 
 

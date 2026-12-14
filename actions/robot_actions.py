@@ -10,12 +10,8 @@ class RobotActions:
         self.action_step = 0
         self.robot_actions = []  # List of all low-level action results
         self.action_names = []  # List of action names for quick reference
-        self.entities_involved = (
-            []
-        )  # List of arrays of entity names involved in actions
-        self.low_level_actions = (
-            []
-        )  # List of dicts with "function" (low level action name), "params" and "entity" (entities involved in the low level action)
+        self.entities_involved = []  # List of arrays of entity names involved in actions
+        self.low_level_actions = []  # List of dicts with "function" (low level action name), "params" and "entity" (entities involved in the low level action)
         self.sequence_finalized = False
 
     def execute(self, function_name: str, *params):
@@ -189,9 +185,8 @@ class RobotActions:
         """
         Returns the current action to be executed.
         """
-        if (
-            self.all_actions_finished
-            or self.current_action_step >= len(self.robot_actions)
+        if self.all_actions_finished or self.current_action_step >= len(
+            self.robot_actions
         ):
             return None
         return self.robot_actions[self.current_action_step]
@@ -200,9 +195,8 @@ class RobotActions:
         """
         Returns the current low level action to be executed.
         """
-        if (
-            self.all_actions_finished
-            or self.current_action_step >= len(self.low_level_actions)
+        if self.all_actions_finished or self.current_action_step >= len(
+            self.low_level_actions
         ):
             return None
         return self.low_level_actions[self.current_action_step]

@@ -167,9 +167,7 @@ def test_both_profiles_reach_the_same_target_from_the_same_observation():
         robot.affordance_place_clearance_m = 0.003
         robot.command_z_bounds_m = None
         robot.set_runtime_context(
-            perception=SimpleNamespace(
-                environment_description_list=[held, destination]
-            )
+            perception=SimpleNamespace(environment_description_list=[held, destination])
         )
         robot._prepare_transient_held_geometry(held)
         resolved[robot_name] = robot._place_target_tcp_xyz(

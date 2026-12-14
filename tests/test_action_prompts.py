@@ -150,9 +150,9 @@ def test_prompt_does_not_name_undeclared_actions(robot):
     # Snake_case names only: a plain word such as "press" is normal prose.
     for action in ALL_ACTIONS:
         if "_" in action and action not in declared_actions(robot):
-            assert not re.search(
-                rf"(?<!\w){re.escape(action)}(?!\w)", prompt
-            ), f"{robot} prompt mentions {action}"
+            assert not re.search(rf"(?<!\w){re.escape(action)}(?!\w)", prompt), (
+                f"{robot} prompt mentions {action}"
+            )
 
 
 def test_the_shared_system_prompt_names_no_specific_action():

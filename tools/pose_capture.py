@@ -116,7 +116,9 @@ class PoseCaptureRecorder:
             )
             return None
 
-    def _record(self, camera, *, label, pixel, mask, bbox, affordance_mask, pose, stats):
+    def _record(
+        self, camera, *, label, pixel, mask, bbox, affordance_mask, pose, stats
+    ):
         self.count += 1
         slug = "".join(
             character if character.isalnum() else "_" for character in str(label)
@@ -166,7 +168,9 @@ class PoseCaptureRecorder:
                 "robot_last_pose_xyzw": _json_safe(
                     getattr(camera, "robot_last_pose", None)
                 ),
-                "intrinsics": _intrinsics_dict(getattr(args, "camera_intrinsics", None)),
+                "intrinsics": _intrinsics_dict(
+                    getattr(args, "camera_intrinsics", None)
+                ),
                 "control_metadata": _json_safe(
                     getattr(args, "camera_control_metadata", None)
                 ),

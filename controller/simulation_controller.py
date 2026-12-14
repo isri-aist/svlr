@@ -1,6 +1,10 @@
 import threading
 
-from controller.camera import CameraFrame, StaticImageFrameSource, create_local_frame_source
+from controller.camera import (
+    CameraFrame,
+    StaticImageFrameSource,
+    create_local_frame_source,
+)
 from controller.controller import RobotController
 
 

@@ -190,7 +190,10 @@ class ObjectDistanceEstimator:
         raw_valid_count = int(valid_values.size)
         valid_ratio = float(raw_valid_count / candidate_count)
 
-        if raw_valid_count < self.min_sample_count or valid_ratio < self.min_valid_ratio:
+        if (
+            raw_valid_count < self.min_sample_count
+            or valid_ratio < self.min_valid_ratio
+        ):
             return ObjectDistanceEstimate(
                 distance_m=None,
                 distance_valid=False,
@@ -205,7 +208,9 @@ class ObjectDistanceEstimator:
         raw_median = float(np.median(valid_values))
         filtered_mask = np.ones(valid_values.shape, dtype=bool)
         if self.outlier_threshold_m is not None and self.outlier_threshold_m > 0.0:
-            filtered_mask = np.abs(valid_values - raw_median) <= self.outlier_threshold_m
+            filtered_mask = (
+                np.abs(valid_values - raw_median) <= self.outlier_threshold_m
+            )
             if int(np.count_nonzero(filtered_mask)) < self.min_filtered_sample_count:
                 filtered_mask = np.ones(valid_values.shape, dtype=bool)
 
@@ -246,7 +251,6 @@ class ObjectDistanceEstimator:
             mask_pixel_count=int(mask_pixel_count),
         )
 
-
     def _center_circle_mask(self, mask: np.ndarray) -> np.ndarray | None:
         """Return a central circular ROI constrained to the segmentation mask.
 
@@ -275,7 +279,7 @@ class ObjectDistanceEstimator:
         radius = max(self.center_circle_min_radius_px, radius)
 
         yy, xx = np.indices(mask.shape)
-        circle = (xx - center_x) ** 2 + (yy - center_y) ** 2 <= radius ** 2
+        circle = (xx - center_x) ** 2 + (yy - center_y) ** 2 <= radius**2
         return mask.astype(bool) & circle
 
     def _normalize_mask(self, mask, target_shape: tuple[int, int]) -> np.ndarray | None:
@@ -291,7 +295,9 @@ class ObjectDistanceEstimator:
         return mask_array.astype(bool)
 
     @staticmethod
-    def _resize_mask_nearest(mask: np.ndarray, target_shape: tuple[int, int]) -> np.ndarray:
+    def _resize_mask_nearest(
+        mask: np.ndarray, target_shape: tuple[int, int]
+    ) -> np.ndarray:
         target_h, target_w = target_shape
         src_h, src_w = mask.shape[:2]
         if src_h <= 0 or src_w <= 0 or target_h <= 0 or target_w <= 0:

@@ -5,7 +5,12 @@ from dataclasses import dataclass
 import cv2 as cv
 import numpy as np
 
-from src.perception_geometry import bbox_area, centroid_and_bbox, masked_mean_rgb, resize_mask_to_shape
+from src.perception_geometry import (
+    bbox_area,
+    centroid_and_bbox,
+    masked_mean_rgb,
+    resize_mask_to_shape,
+)
 from src.perception_types import DetectionCandidate
 
 
@@ -43,7 +48,9 @@ class DepthMaskValidator:
 
         cleaned = []
         for candidate in candidates:
-            updated = self.clean_candidate(candidate, depth_image_m=depth_image_m, image_np=image_np)
+            updated = self.clean_candidate(
+                candidate, depth_image_m=depth_image_m, image_np=image_np
+            )
             if updated is not None:
                 cleaned.append(updated)
         return cleaned
@@ -72,7 +79,9 @@ class DepthMaskValidator:
         if candidate.geometry_mask is None:
             candidate.geometry_mask = mask.copy()
         if depth.shape != mask.shape[:2]:
-            depth = cv.resize(depth, (mask.shape[1], mask.shape[0]), interpolation=cv.INTER_NEAREST)
+            depth = cv.resize(
+                depth, (mask.shape[1], mask.shape[0]), interpolation=cv.INTER_NEAREST
+            )
         mask_bool = mask > 127
         mask_pixels = int(np.count_nonzero(mask_bool))
         if mask_pixels <= 0:
@@ -88,14 +97,23 @@ class DepthMaskValidator:
             "depth_cleaned": False,
         }
 
-        if valid_pixels < self.config.min_valid_pixels or valid_ratio < self.config.min_valid_ratio:
-            candidate.metadata["depth_validation"] = {**metrics, "accepted": False, "reason": "insufficient_valid_depth"}
+        if (
+            valid_pixels < self.config.min_valid_pixels
+            or valid_ratio < self.config.min_valid_ratio
+        ):
+            candidate.metadata["depth_validation"] = {
+                **metrics,
+                "accepted": False,
+                "reason": "insufficient_valid_depth",
+            }
             return None
 
         values = depth[valid_depth].astype(np.float32)
         raw_median = float(np.median(values))
         raw_span = float(np.percentile(values, 90) - np.percentile(values, 10))
-        depth_cluster = valid_depth & (np.abs(depth - raw_median) <= self.config.outlier_threshold_m)
+        depth_cluster = valid_depth & (
+            np.abs(depth - raw_median) <= self.config.outlier_threshold_m
+        )
         cluster_pixels = int(np.count_nonzero(depth_cluster))
 
         if cluster_pixels >= self.config.min_clean_pixels:

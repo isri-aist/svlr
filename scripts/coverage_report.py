@@ -37,7 +37,15 @@ REPORT_DIR = REPO_ROOT / "coverage_reports"
 # modules inside importable packages, so the ones without an __init__.py
 # (scripts/, webserver/) are enumerated here instead.
 FIRST_PARTY_DIRS = ("src", "actions", "controller", "tools", "scripts", "webserver")
-SKIPPED_DIR_NAMES = {"__pycache__", ".git", ".pixi", "third_party", "benchmark", "vendor", "tests"}
+SKIPPED_DIR_NAMES = {
+    "__pycache__",
+    ".git",
+    ".pixi",
+    "third_party",
+    "benchmark",
+    "vendor",
+    "tests",
+}
 SKIPPED_FILE_NAMES = {"conftest.py"}
 
 
@@ -68,7 +76,9 @@ class FileReport:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
         "--rcfile",
         default=str(DEFAULT_RCFILE),
@@ -104,7 +114,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def build_json_report(rcfile: str, combine: bool, keep_parallel: bool, html: bool) -> dict:
+def build_json_report(
+    rcfile: str, combine: bool, keep_parallel: bool, html: bool
+) -> dict:
     """Combine data files if asked, then emit HTML/JSON reports and return the JSON."""
     import coverage
 
@@ -132,12 +144,20 @@ def build_json_report(rcfile: str, combine: bool, keep_parallel: bool, html: boo
     return json.loads(json_path.read_text())
 
 
-def collect_dead_symbols(source_path: Path, executed: set[int], executable: set[int], min_statements: int) -> list[DeadSymbol]:
+def collect_dead_symbols(
+    source_path: Path, executed: set[int], executable: set[int], min_statements: int
+) -> list[DeadSymbol]:
     """Find defs in ``source_path`` with no executed statement in their body."""
     try:
-        tree = ast.parse(source_path.read_text(encoding="utf-8", errors="replace"), filename=str(source_path))
+        tree = ast.parse(
+            source_path.read_text(encoding="utf-8", errors="replace"),
+            filename=str(source_path),
+        )
     except SyntaxError as exc:
-        print(f"[coverage-report] skipping unparsable {source_path}: {exc}", file=sys.stderr)
+        print(
+            f"[coverage-report] skipping unparsable {source_path}: {exc}",
+            file=sys.stderr,
+        )
         return []
 
     dead: list[DeadSymbol] = []
@@ -148,9 +168,15 @@ def collect_dead_symbols(source_path: Path, executed: set[int], executable: set[
                 qualname = f"{prefix}{child.name}"
                 is_class = isinstance(child, ast.ClassDef)
                 body_start = child.body[0].lineno
-                body_range = set(range(body_start, (child.end_lineno or body_start) + 1))
+                body_range = set(
+                    range(body_start, (child.end_lineno or body_start) + 1)
+                )
                 body_statements = body_range & executable
-                if not is_class and body_statements and not (body_statements & executed):
+                if (
+                    not is_class
+                    and body_statements
+                    and not (body_statements & executed)
+                ):
                     if len(body_statements) >= min_statements:
                         dead.append(
                             DeadSymbol(
@@ -158,7 +184,9 @@ def collect_dead_symbols(source_path: Path, executed: set[int], executable: set[
                                 lineno=child.lineno,
                                 end_lineno=child.end_lineno or child.lineno,
                                 statements=len(body_statements),
-                                kind="async def" if isinstance(child, ast.AsyncFunctionDef) else "def",
+                                kind="async def"
+                                if isinstance(child, ast.AsyncFunctionDef)
+                                else "def",
                             )
                         )
                         # The whole subtree is dead; nested defs add no information.
@@ -173,7 +201,9 @@ def collect_dead_symbols(source_path: Path, executed: set[int], executable: set[
 
 def discover_first_party_modules() -> list[Path]:
     """Every first-party .py file, whether or not coverage knows about it."""
-    found = [path for path in REPO_ROOT.glob("*.py") if path.name not in SKIPPED_FILE_NAMES]
+    found = [
+        path for path in REPO_ROOT.glob("*.py") if path.name not in SKIPPED_FILE_NAMES
+    ]
     for dir_name in FIRST_PARTY_DIRS:
         root = REPO_ROOT / dir_name
         if not root.is_dir():
@@ -210,7 +240,9 @@ def add_unmeasured_modules(files: list[FileReport], rcfile: str) -> list[FileRep
         statements = count_statements(path, cov)
         if not statements:
             continue
-        files.append(FileReport(path=rel_path, statements=statements, executed=0, percent=0.0))
+        files.append(
+            FileReport(path=rel_path, statements=statements, executed=0, percent=0.0)
+        )
     return files
 
 
@@ -225,7 +257,9 @@ def build_test_name_index(tests_dir: Path) -> set[str]:
     return names
 
 
-def build_file_reports(report: dict, min_statements: int, test_names: set[str]) -> list[FileReport]:
+def build_file_reports(
+    report: dict, min_statements: int, test_names: set[str]
+) -> list[FileReport]:
     files: list[FileReport] = []
     for rel_path, entry in sorted(report.get("files", {}).items()):
         summary = entry["summary"]
@@ -236,10 +270,16 @@ def build_file_reports(report: dict, min_statements: int, test_names: set[str]) 
             executed=summary["covered_lines"],
             percent=summary["percent_covered"],
         )
-        if source_path.is_file() and summary["num_statements"] and summary["missing_lines"]:
+        if (
+            source_path.is_file()
+            and summary["num_statements"]
+            and summary["missing_lines"]
+        ):
             executed = set(entry.get("executed_lines", []))
             executable = executed | set(entry.get("missing_lines", []))
-            for symbol in collect_dead_symbols(source_path, executed, executable, min_statements):
+            for symbol in collect_dead_symbols(
+                source_path, executed, executable, min_statements
+            ):
                 name = symbol.qualname.split(".")[-1]
                 # Dunders appear in every test file; flagging them would be noise.
                 is_dunder = name.startswith("__") and name.endswith("__")
@@ -264,11 +304,15 @@ def compute_totals(files: list[FileReport]) -> dict:
     }
 
 
-def write_markdown(files: list[FileReport], report: dict, totals: dict, path: Path) -> None:
+def write_markdown(
+    files: list[FileReport], report: dict, totals: dict, path: Path
+) -> None:
     never_imported = [f for f in files if f.never_imported]
     with_dead = [f for f in files if f.dead_symbols and not f.never_imported]
     dead_symbol_count = sum(len(f.dead_symbols) for f in with_dead)
-    dead_symbol_statements = sum(s.statements for f in with_dead for s in f.dead_symbols)
+    dead_symbol_statements = sum(
+        s.statements for f in with_dead for s in f.dead_symbols
+    )
 
     lines: list[str] = []
     lines.append("# Coverage-driven dead code report")
@@ -279,13 +323,19 @@ def write_markdown(files: list[FileReport], report: dict, totals: dict, path: Pa
         f"- Overall: **{totals['percent_covered']:.1f}%** "
         f"({totals['covered_lines']}/{totals['num_statements']} statements)"
     )
-    lines.append(f"- Modules never imported: **{len(never_imported)}** "
-                 f"({sum(f.statements for f in never_imported)} statements)")
-    lines.append(f"- Never-executed functions in imported modules: **{dead_symbol_count}** "
-                 f"({dead_symbol_statements} statements)")
+    lines.append(
+        f"- Modules never imported: **{len(never_imported)}** "
+        f"({sum(f.statements for f in never_imported)} statements)"
+    )
+    lines.append(
+        f"- Never-executed functions in imported modules: **{dead_symbol_count}** "
+        f"({dead_symbol_statements} statements)"
+    )
     lines.append("")
-    lines.append("`[tests]` marks a symbol whose name appears under `tests/`: removing it will "
-                 "likely break the suite even though the benchmark never ran it.")
+    lines.append(
+        "`[tests]` marks a symbol whose name appears under `tests/`: removing it will "
+        "likely break the suite even though the benchmark never ran it."
+    )
     lines.append("")
 
     lines.append("## Modules never imported")
@@ -302,7 +352,9 @@ def write_markdown(files: list[FileReport], report: dict, totals: dict, path: Pa
     lines.append("## Never-executed functions")
     lines.append("")
     if with_dead:
-        for file_report in sorted(with_dead, key=lambda f: -sum(s.statements for s in f.dead_symbols)):
+        for file_report in sorted(
+            with_dead, key=lambda f: -sum(s.statements for s in f.dead_symbols)
+        ):
             dead_statements = sum(s.statements for s in file_report.dead_symbols)
             lines.append(
                 f"### `{file_report.path}` — {file_report.percent:.1f}% covered, "
@@ -356,8 +408,10 @@ def print_summary(files: list[FileReport], totals: dict, top: int) -> None:
         ranked = ranked[:top]
 
     print()
-    print(f"Overall coverage: {totals['percent_covered']:.1f}% "
-          f"({totals['covered_lines']}/{totals['num_statements']} statements)")
+    print(
+        f"Overall coverage: {totals['percent_covered']:.1f}% "
+        f"({totals['covered_lines']}/{totals['num_statements']} statements)"
+    )
     print()
     print(f"{'Coverage':>9}  {'Stmts':>6}  {'Dead defs':>9}  File")
     for file_report in ranked:
@@ -377,8 +431,10 @@ def main() -> int:
         html=not args.no_html,
     )
     if not report.get("files"):
-        print("[coverage-report] no coverage data found; run the benchmark with SVLR_COVERAGE=1 first.",
-              file=sys.stderr)
+        print(
+            "[coverage-report] no coverage data found; run the benchmark with SVLR_COVERAGE=1 first.",
+            file=sys.stderr,
+        )
         return 1
 
     test_names = build_test_name_index(REPO_ROOT / "tests")

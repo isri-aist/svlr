@@ -70,7 +70,9 @@ def _candidate_median_depth(candidate: Any) -> float | None:
     return value if np.isfinite(value) and value > 0 else None
 
 
-def retain_lowest_world_layer(mask: np.ndarray, world_xyz: np.ndarray | None) -> np.ndarray:
+def retain_lowest_world_layer(
+    mask: np.ndarray, world_xyz: np.ndarray | None
+) -> np.ndarray:
     """Keep the lower of two observed world-Z layers using a per-mask Otsu split.
 
     The split is inferred from the current distribution and is only used after
@@ -94,14 +96,12 @@ def retain_lowest_world_layer(mask: np.ndarray, world_xyz: np.ndarray | None) ->
         return mask_bool
 
     scale = 255.0 / (z_max - z_min)
-    scaled_values = np.clip(np.rint((values - z_min) * scale), 0, 255).astype(
-        np.uint8
-    )
+    scaled_values = np.clip(np.rint((values - z_min) * scale), 0, 255).astype(np.uint8)
     threshold, _ = cv_threshold_otsu(scaled_values)
     scaled_image = np.zeros(mask_bool.shape, dtype=np.uint8)
-    scaled_image[valid] = np.clip(
-        np.rint((z[valid] - z_min) * scale), 0, 255
-    ).astype(np.uint8)
+    scaled_image[valid] = np.clip(np.rint((z[valid] - z_min) * scale), 0, 255).astype(
+        np.uint8
+    )
     lower_layer = valid & (scaled_image <= threshold)
     return lower_layer if np.any(lower_layer) else mask_bool
 
@@ -217,9 +217,7 @@ def separate_nested_candidate_masks(
         outer.metadata["nested_original_mask_pixels"] = int(
             np.count_nonzero(original_mask > 127)
         )
-        outer.metadata["nested_visible_mask_pixels"] = int(
-            np.count_nonzero(mask > 127)
-        )
+        outer.metadata["nested_visible_mask_pixels"] = int(np.count_nonzero(mask > 127))
     return candidates
 
 
@@ -336,9 +334,7 @@ def _selected_scene(image_np: np.ndarray, mask: np.ndarray) -> Image.Image:
         + image_np[:, :, 2] * 0.114
     ).astype(np.uint8)
     muted = np.repeat(luminance[:, :, None], 3, axis=2)
-    muted = np.clip(muted.astype(np.float32) * 0.65 + 45.0, 0, 255).astype(
-        np.uint8
-    )
+    muted = np.clip(muted.astype(np.float32) * 0.65 + 45.0, 0, 255).astype(np.uint8)
     selected = np.asarray(mask) > 127
     muted[selected] = image_np[selected]
     return Image.fromarray(muted, mode="RGB")
@@ -390,9 +386,7 @@ def build_context_candidate_sheet(
         dst_x0, dst_y0 = src_x0 - left, src_y0 - top
         dst_x1 = dst_x0 + (src_x1 - src_x0)
         dst_y1 = dst_y0 + (src_y1 - src_y0)
-        crop[dst_y0:dst_y1, dst_x0:dst_x1] = image_np[
-            src_y0:src_y1, src_x0:src_x1
-        ]
+        crop[dst_y0:dst_y1, dst_x0:dst_x1] = image_np[src_y0:src_y1, src_x0:src_x1]
         candidate_mask = np.asarray(candidate.mask, dtype=np.uint8)
         mask_crop[dst_y0:dst_y1, dst_x0:dst_x1] = candidate_mask[
             src_y0:src_y1, src_x0:src_x1
@@ -410,9 +404,7 @@ def candidate_observations(candidates: Iterable[Any]) -> str:
         str(candidate.source_id): index for index, candidate in enumerate(candidates)
     }
     contains: dict[int, list[int]] = {index: [] for index in range(len(candidates))}
-    contained_by: dict[int, list[int]] = {
-        index: [] for index in range(len(candidates))
-    }
+    contained_by: dict[int, list[int]] = {index: [] for index in range(len(candidates))}
     for outer_index, candidate in enumerate(candidates):
         exclusions = (candidate.metadata or {}).get("nested_instance_exclusions", [])
         for exclusion in exclusions:
@@ -478,8 +470,10 @@ def render_refinement_prompt(
             f"footprint_y={_display_dimension(values['footprint_y_m'])}, "
             f"vertical_extent={_display_dimension(values['vertical_extent_m'])} meters"
         )
-    return str(template).replace("{candidate_count}", str(len(geometry))).replace(
-        "{candidate_geometry}", "\n".join(lines)
+    return (
+        str(template)
+        .replace("{candidate_count}", str(len(geometry)))
+        .replace("{candidate_geometry}", "\n".join(lines))
     )
 
 
@@ -681,9 +675,7 @@ def classify_candidate_batch_with_context(
     )
 
     accepted = []
-    for index, (label, candidate) in enumerate(
-        zip(audit_labels, candidates), start=1
-    ):
+    for index, (label, candidate) in enumerate(zip(audit_labels, candidates), start=1):
         candidate.metadata["candidate_vlm_isolated"] = dict(
             candidate.metadata.get("candidate_vlm_refinement") or {}
         )

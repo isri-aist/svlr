@@ -54,7 +54,9 @@ class SAM3Backend:
             return self._predict_http(image_pil, prompt)
         return self._predict_local(image_pil, prompt)
 
-    def masks_from_boxes(self, image_pil: Image.Image, boxes: list[list[float]]) -> list[np.ndarray]:
+    def masks_from_boxes(
+        self, image_pil: Image.Image, boxes: list[list[float]]
+    ) -> list[np.ndarray]:
         if self.provider == "http":
             return self._segment_boxes_http(image_pil, boxes)
         return self._segment_boxes_local(image_pil, boxes)
@@ -66,13 +68,19 @@ class SAM3Backend:
             "score_threshold": self.score_threshold,
             "max_detections": self.max_detections,
         }
-        response = requests.post(f"{self.server_url}/predict_text", json=payload, timeout=self.timeout)
+        response = requests.post(
+            f"{self.server_url}/predict_text", json=payload, timeout=self.timeout
+        )
         response.raise_for_status()
         return self._decode_response(response.json())
 
-    def _segment_boxes_http(self, image_pil: Image.Image, boxes: list[list[float]]) -> list[np.ndarray]:
+    def _segment_boxes_http(
+        self, image_pil: Image.Image, boxes: list[list[float]]
+    ) -> list[np.ndarray]:
         payload = {"image_png_b64": self._image_to_b64(image_pil), "boxes": boxes}
-        response = requests.post(f"{self.server_url}/segment_boxes", json=payload, timeout=self.timeout)
+        response = requests.post(
+            f"{self.server_url}/segment_boxes", json=payload, timeout=self.timeout
+        )
         response.raise_for_status()
         data = response.json()
         masks = []
@@ -111,7 +119,9 @@ class SAM3Backend:
         scores = self._to_numpy(output.get("scores"))
         return self._normalize_prediction(masks, boxes, scores, prompt)
 
-    def _segment_boxes_local(self, image_pil: Image.Image, boxes: list[list[float]]) -> list[np.ndarray]:
+    def _segment_boxes_local(
+        self, image_pil: Image.Image, boxes: list[list[float]]
+    ) -> list[np.ndarray]:
         processor = self._load_local_processor()
         state = processor.set_image(image_pil.convert("RGB"))
         box_methods = [
@@ -127,7 +137,9 @@ class SAM3Backend:
                 continue
             try:
                 with torch.inference_mode():
-                    output = method(state=state, boxes=np.asarray(boxes, dtype=np.float32))
+                    output = method(
+                        state=state, boxes=np.asarray(boxes, dtype=np.float32)
+                    )
                 masks = self._to_numpy(output.get("masks"))
                 if masks is None:
                     return []
@@ -141,17 +153,28 @@ class SAM3Backend:
             f"method. Last error: {last_error}"
         )
 
-    def _normalize_prediction(self, masks, boxes, scores, prompt: str) -> dict[str, Any]:
+    def _normalize_prediction(
+        self, masks, boxes, scores, prompt: str
+    ) -> dict[str, Any]:
         if masks is None or boxes is None:
-            return {"masks": [], "boxes": np.empty((0, 4), dtype=np.float32), "scores": np.asarray([], dtype=np.float32), "labels": []}
+            return {
+                "masks": [],
+                "boxes": np.empty((0, 4), dtype=np.float32),
+                "scores": np.asarray([], dtype=np.float32),
+                "labels": [],
+            }
         masks = np.asarray(masks)
         if masks.ndim == 4:
             masks = masks.squeeze(1)
         masks = (masks > 0).astype(np.uint8) * 255
         boxes = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
-        scores = np.asarray(scores if scores is not None else np.ones(len(boxes)), dtype=np.float32).reshape(-1)
+        scores = np.asarray(
+            scores if scores is not None else np.ones(len(boxes)), dtype=np.float32
+        ).reshape(-1)
         count = min(len(masks), len(boxes), len(scores), self.max_detections)
-        keep = [idx for idx in range(count) if float(scores[idx]) >= self.score_threshold]
+        keep = [
+            idx for idx in range(count) if float(scores[idx]) >= self.score_threshold
+        ]
         return {
             "masks": masks[keep],
             "boxes": boxes[keep],
@@ -160,11 +183,19 @@ class SAM3Backend:
         }
 
     def _decode_response(self, data: dict[str, Any]) -> dict[str, Any]:
-        masks = [self._npy_from_b64(item).astype(np.uint8) for item in data.get("masks_npy_b64", [])]
+        masks = [
+            self._npy_from_b64(item).astype(np.uint8)
+            for item in data.get("masks_npy_b64", [])
+        ]
         boxes = np.asarray(data.get("boxes", []), dtype=np.float32).reshape(-1, 4)
         scores = np.asarray(data.get("scores", []), dtype=np.float32).reshape(-1)
         labels = list(data.get("labels", []))
-        return {"masks": np.asarray(masks), "boxes": boxes, "scores": scores, "labels": labels}
+        return {
+            "masks": np.asarray(masks),
+            "boxes": boxes,
+            "scores": scores,
+            "labels": labels,
+        }
 
     @staticmethod
     def _to_numpy(value):

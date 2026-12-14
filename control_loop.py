@@ -51,7 +51,7 @@ class ControlLoop:
         self.llm_is_vlm = True if self.llm_name == self.vlm_name else False
         if self.llm_is_vlm:
             print("LLM is VLM")
-        print("LLM thinking mode: " f"{'enabled' if self.llm_thinking else 'disabled'}")
+        print(f"LLM thinking mode: {'enabled' if self.llm_thinking else 'disabled'}")
 
         self.node = node  # ROS node will be initialized in main.py
 

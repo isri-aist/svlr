@@ -49,7 +49,9 @@ class DetectionCandidate:
     def debug_dict(self) -> dict[str, Any]:
         mean_rgb = None
         if self.mean_rgb is not None:
-            mean_rgb = [float(value) for value in np.asarray(self.mean_rgb).reshape(-1)[:3]]
+            mean_rgb = [
+                float(value) for value in np.asarray(self.mean_rgb).reshape(-1)[:3]
+            ]
         mask_pixels = None
         if self.mask is not None:
             mask_pixels = int(np.count_nonzero(np.asarray(self.mask) > 127))

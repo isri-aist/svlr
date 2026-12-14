@@ -137,7 +137,9 @@ class LocalCameraSource:
             self._open()
             ok, color_bgr = self._cap.read()
             if not ok or color_bgr is None:
-                raise RuntimeError(f"Failed to read camera device: {self.camera_device}")
+                raise RuntimeError(
+                    f"Failed to read camera device: {self.camera_device}"
+                )
 
             ok_jpg, jpg = cv.imencode(".jpg", color_bgr)
             if not ok_jpg:
@@ -461,7 +463,7 @@ class RealRobotBackend(RobotBackend):
         frames = max(1, round(duration_s * self.FPS))
 
         print(
-            f"[INIT] Distance: {dist*100:.1f} cm, Duration: {duration_s:.2f}s, Frames: {frames}"
+            f"[INIT] Distance: {dist * 100:.1f} cm, Duration: {duration_s:.2f}s, Frames: {frames}"
         )
 
         # Generate trajectory
@@ -652,7 +654,7 @@ class RealRobotBackend(RobotBackend):
                     dy = target_for_hold["ee.y"] - float(ee_meas["ee.y"])
                     dz = target_for_hold["ee.z"] - float(ee_meas["ee.z"])
                     dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-                    print(f"[CONTROL] Distance to target: {dist*1000:.1f} mm")
+                    print(f"[CONTROL] Distance to target: {dist * 1000:.1f} mm")
 
                     with self._lock:
                         trajectory_done = self._trajectory_index >= len(
@@ -670,7 +672,7 @@ class RealRobotBackend(RobotBackend):
                                 self._target_ee = None
                                 print(
                                     f"[real] Action #{self._action_count} complete "
-                                    f"(dist={dist*1000:.1f} mm) → end_action=True"
+                                    f"(dist={dist * 1000:.1f} mm) → end_action=True"
                                 )
                         else:
                             self._hold_frames = 0
@@ -775,7 +777,7 @@ class RealRobotBackend(RobotBackend):
                         f"[real] Action #{self._action_count}: trajectory "
                         f"({start_pos[0]:+.4f}, {start_pos[1]:+.4f}, {start_pos[2]:+.4f}) → "
                         f"({end_pos[0]:+.4f}, {end_pos[1]:+.4f}, {end_pos[2]:+.4f})  "
-                        f"dist={dist*100:.1f} cm  "
+                        f"dist={dist * 100:.1f} cm  "
                         f"duration={duration_s:.2f}s  frames={frames}"
                     )
 
@@ -816,7 +818,9 @@ class RealRobotBackend(RobotBackend):
 # ===========================================================================
 
 
-def create_app(backend: RobotBackend, mode: str, camera_source: LocalCameraSource | None = None) -> FastAPI:
+def create_app(
+    backend: RobotBackend, mode: str, camera_source: LocalCameraSource | None = None
+) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -985,8 +989,7 @@ def main():
         )
     else:
         print(
-            f"[server] Starting in MOCK mode "
-            f"(action_duration={args.action_duration}s)"
+            f"[server] Starting in MOCK mode (action_duration={args.action_duration}s)"
         )
         backend = MockBackend(action_duration=args.action_duration)
 

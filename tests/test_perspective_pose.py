@@ -73,9 +73,7 @@ def test_correction_beats_the_whole_mask_average(name):
     scene = SCENES[name]
     observation = observe(scene)
     truth = np.asarray(scene["center_xy"])
-    whole_mask = np.linalg.norm(
-        np.nanmedian(observation.points[:, :2], axis=0) - truth
-    )
+    whole_mask = np.linalg.norm(np.nanmedian(observation.points[:, :2], axis=0) - truth)
     corrected = np.linalg.norm(np.asarray(observation.pose[:2]) - truth)
     assert corrected <= whole_mask
 
@@ -148,9 +146,7 @@ def test_panda_robot_target_projects_back_through_eye_in_hand_calibration():
         ),
     )
     camera.robot_info = {
-        "init_pose": {
-            "pos_end_effector": [0.35, 0.0, 0.58, 1.0, 0.0, 0.0, 0.0]
-        },
+        "init_pose": {"pos_end_effector": [0.35, 0.0, 0.58, 1.0, 0.0, 0.0, 0.0]},
         "eye_in_hand": {
             "translation": {"x": 0.049, "y": -0.012, "z": -0.051},
             "rotation": {"x": 0.005, "y": 0.001, "z": 0.689, "w": 0.725},

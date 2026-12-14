@@ -151,9 +151,7 @@ class Perception:
         self.vlm_provider = vlm_provider
         self.vlm_candidate_objects = list(vlm_candidate_objects or [])
         self.vlm_candidate_guidance = str(vlm_candidate_guidance or "")
-        self.enable_vlm_known_object_context = bool(
-            enable_vlm_known_object_context
-        )
+        self.enable_vlm_known_object_context = bool(enable_vlm_known_object_context)
         self.vlm_known_object_names = []
         self.last_vlm_seconds = 0.0
         if vlm_provider != "Ollama":
@@ -190,7 +188,9 @@ class Perception:
             locateanything_max_new_tokens=int(locateanything_max_new_tokens),
             locateanything_timeout=float(locateanything_timeout),
             locateanything_mask_backend=locateanything_mask_backend,
-            locateanything_max_boxes_per_reference=int(locateanything_max_boxes_per_reference),
+            locateanything_max_boxes_per_reference=int(
+                locateanything_max_boxes_per_reference
+            ),
         )
         self.segmentation_backend = self.backend_config.normalized_backend()
         self._segmentation_backend_adapter = None
@@ -231,12 +231,10 @@ class Perception:
         self._labo_capture_enabled = False
         self._labo_context: dict = {}
         self._labo_episode_dir: Path | None = None
-        self.enable_candidate_vlm_refinement = bool(
-            enable_candidate_vlm_refinement
+        self.enable_candidate_vlm_refinement = bool(enable_candidate_vlm_refinement)
+        self.candidate_grounding_query_mode = (
+            str(candidate_grounding_query_mode or "separate").strip().lower()
         )
-        self.candidate_grounding_query_mode = str(
-            candidate_grounding_query_mode or "separate"
-        ).strip().lower()
         if self.candidate_grounding_query_mode not in {"separate", "combined"}:
             raise ValueError(
                 "candidate_grounding_query_mode must be separate or combined"
@@ -348,9 +346,7 @@ class Perception:
             episode_index = int(self._labo_context.get("episode_index", 0))
         except (TypeError, ValueError):
             episode_index = 0
-        seed = self._safe_labo_component(
-            self._labo_context.get("seed"), "unknown"
-        )
+        seed = self._safe_labo_component(self._labo_context.get("seed"), "unknown")
         episode_name = f"episode_{episode_index:04d}_seed_{seed}"
         self._labo_episode_dir = (
             self.perception_labo_dir / task_name / run_id / episode_name
@@ -390,12 +386,8 @@ class Perception:
             vlm_image = vlm_image_pil.convert("RGB")
             segmentation_image = segmentation_image_pil.convert("RGB")
             vlm_image.save(self._labo_episode_dir / "vlm_input.png")
-            segmentation_image.save(
-                self._labo_episode_dir / "grounded_sam2_input.png"
-            )
-            segmentation_image.save(
-                self._labo_episode_dir / "segmentation_input.png"
-            )
+            segmentation_image.save(self._labo_episode_dir / "grounded_sam2_input.png")
+            segmentation_image.save(self._labo_episode_dir / "segmentation_input.png")
 
             depth = None
             if self.depth_image_m is not None:
@@ -420,8 +412,7 @@ class Perception:
                     "grounded_sam2_input_size": list(segmentation_image.size),
                     "vlm_input_pixel_sha256": vlm_hash,
                     "grounded_sam2_input_pixel_sha256": segmentation_hash,
-                    "vlm_and_grounded_sam2_same_pixels": vlm_hash
-                    == segmentation_hash,
+                    "vlm_and_grounded_sam2_same_pixels": vlm_hash == segmentation_hash,
                     "depth_shape": list(depth.shape) if depth is not None else None,
                     "world_xyz_shape": (
                         list(world_xyz.shape) if world_xyz is not None else None
@@ -472,7 +463,9 @@ class Perception:
 
             self._debug_input_image_counter += 1
             prefix = f"{self._debug_input_image_counter:04d}"
-            backend_name = str(self.segmentation_backend or "segmentation").replace("/", "_")
+            backend_name = str(self.segmentation_backend or "segmentation").replace(
+                "/", "_"
+            )
 
             outputs = {
                 "latest_vlm_input.png": vlm_image_pil,
@@ -550,7 +543,9 @@ class Perception:
                 torch.cuda.ipc_collect()
 
     def _reset_session(self, entity, current_frame_np):
-        print(f"[EdgeTAM] Resetting session for '{entity.name}' to prevent memory leak...")
+        print(
+            f"[EdgeTAM] Resetting session for '{entity.name}' to prevent memory leak..."
+        )
         old_session = self.inference_sessions.get(entity.name)
         if old_session:
             del old_session
@@ -558,7 +553,9 @@ class Perception:
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
 
-        small_frame, _original_frame, (sx, sy) = resize_frame_for_inference(current_frame_np)
+        small_frame, _original_frame, (sx, sy) = resize_frame_for_inference(
+            current_frame_np
+        )
         session = self.edgetam_processor.init_video_session(
             inference_device=self.device,
             dtype=torch.float16,
@@ -594,7 +591,9 @@ class Perception:
         if depth_image_m is not None:
             self.depth_image_m = depth_image_m
 
-        frame_np = np.array(Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))).copy()
+        frame_np = np.array(
+            Image.fromarray(cv.cvtColor(frame, cv.COLOR_BGR2RGB))
+        ).copy()
         small_frame, original_frame, (_sx, _sy) = resize_frame_for_inference(frame_np)
 
         for entity in self.environment_description_list:
@@ -707,10 +706,13 @@ class Perception:
             f"camera={self._format_xyz(entity.camera_frame_pos)} "
             f"robot={self._format_xyz(entity.robot_frame_pos)}"
         )
+
     def update_object_distances(self, depth_image_m=None, entities=None):
         if depth_image_m is not None:
             self.depth_image_m = depth_image_m
-        entity_list = entities if entities is not None else self.environment_description_list
+        entity_list = (
+            entities if entities is not None else self.environment_description_list
+        )
         for entity in entity_list:
             if not entity.found or (entity.bbox is None and entity.mask is None):
                 entity.reset_distance_estimate()
@@ -857,16 +859,13 @@ class Perception:
         representation of the actual pick target instead of merely another
         segmentation center.
         """
-        robot_name = str(
-            getattr(self.robot_camera, "robot_name", "")
-        ).strip().upper()
+        robot_name = str(getattr(self.robot_camera, "robot_name", "")).strip().upper()
         if robot_name == "RMBENCH":
             stats = getattr(entity, "world_xyz_stats", {}) or {}
             affordance = stats.get("grasp_affordance", {})
             selected = affordance.get("selected", {})
-            if (
-                affordance.get("affordance_reliable", False)
-                and selected.get("reliable", False)
+            if affordance.get("affordance_reliable", False) and selected.get(
+                "reliable", False
             ):
                 try:
                     position = np.asarray(
@@ -904,9 +903,7 @@ class Perception:
         remains available in ``pick_robot_frame_pos`` and in the overlay label.
         """
         position = np.asarray(pick_position, dtype=np.float64).reshape(3).copy()
-        robot_name = str(
-            getattr(self.robot_camera, "robot_name", "")
-        ).strip().upper()
+        robot_name = str(getattr(self.robot_camera, "robot_name", "")).strip().upper()
         if robot_name == "PANDA":
             return position
         metadata = getattr(entity, "debug_metadata", {}) or {}
@@ -968,20 +965,30 @@ class Perception:
                 "name": entity.name,
                 "base_name": getattr(entity, "base_name", None),
                 "source_name": getattr(entity, "source_name", None),
-                "backend": getattr(entity, "perception_backend", self.segmentation_backend),
+                "backend": getattr(
+                    entity, "perception_backend", self.segmentation_backend
+                ),
                 "prompt": getattr(entity, "segmentation_prompt", None),
                 "label": getattr(entity, "detection_label", None),
                 "score": getattr(entity, "detection_score", None),
-                "bbox": [float(value) for value in entity.bbox] if entity.bbox is not None else None,
-                "pixel": [int(value) for value in entity.pixel_pos] if entity.pixel_pos is not None else None,
-                "distance_m": float(entity.distance_m) if entity.distance_m is not None else None,
+                "bbox": [float(value) for value in entity.bbox]
+                if entity.bbox is not None
+                else None,
+                "pixel": [int(value) for value in entity.pixel_pos]
+                if entity.pixel_pos is not None
+                else None,
+                "distance_m": float(entity.distance_m)
+                if entity.distance_m is not None
+                else None,
                 "distance_valid": bool(entity.distance_valid),
                 "robot_xyz": (
                     [float(value) for value in entity.robot_frame_pos[:3]]
                     if entity.robot_frame_pos is not None
                     else None
                 ),
-                "mask_pixels": int(np.count_nonzero(entity.mask > 127)) if entity.mask is not None else None,
+                "mask_pixels": int(np.count_nonzero(entity.mask > 127))
+                if entity.mask is not None
+                else None,
                 "scene_relations": list(getattr(entity, "scene_relations", []) or []),
                 "debug_metadata": getattr(entity, "debug_metadata", {}),
             }
@@ -1126,7 +1133,9 @@ class Perception:
         orig_h: int,
     ) -> list[DetectionCandidate]:
         all_candidates: list[DetectionCandidate] = []
-        for prompt in list(dict.fromkeys([str(p).strip() for p in prompt_variants if str(p).strip()])):
+        for prompt in list(
+            dict.fromkeys([str(p).strip() for p in prompt_variants if str(p).strip()])
+        ):
             with self._autocast():
                 result = backend.predict_text(image_pil, prompt)
             if not isinstance(result, dict):
@@ -1135,9 +1144,16 @@ class Perception:
             masks = result.get("masks")
             scores = to_numpy_array(result.get("scores"))
             labels = result.get("labels") or []
-            if masks is None or scores is None or len(masks) == 0 or np.size(scores) == 0:
+            if (
+                masks is None
+                or scores is None
+                or len(masks) == 0
+                or np.size(scores) == 0
+            ):
                 if self.debug_rgbd:
-                    print(f"[{backend.name} candidates] prompt='{prompt}' -> 0 candidate(s)")
+                    print(
+                        f"[{backend.name} candidates] prompt='{prompt}' -> 0 candidate(s)"
+                    )
                 continue
 
             scores = np.asarray(scores, dtype=np.float32).reshape(-1)
@@ -1194,7 +1210,9 @@ class Perception:
             references=reference_names,
             candidate_objects=self.vlm_candidate_objects,
         )
-        raw_response = result.get("raw_response", "") if isinstance(result, dict) else ""
+        raw_response = (
+            result.get("raw_response", "") if isinstance(result, dict) else ""
+        )
         detections = result.get("detections", []) if isinstance(result, dict) else []
         if self.debug_rgbd:
             print(f"[{backend.name} raw] {raw_response}")
@@ -1217,7 +1235,11 @@ class Perception:
                 metadata={"raw_detection": detection.get("raw", detection)},
             )
             if candidate is None:
-                fallback_mask = resize_mask_to_shape(raw_mask, image_np.shape) if raw_mask is not None else None
+                fallback_mask = (
+                    resize_mask_to_shape(raw_mask, image_np.shape)
+                    if raw_mask is not None
+                    else None
+                )
                 candidate = self._candidate_from_bbox(
                     bbox=detection.get("bbox"),
                     score=float(detection.get("score", 1.0)),
@@ -1279,7 +1301,9 @@ class Perception:
     ) -> Entity:
         entity.base_name = ref.class_label or entity.base_name
         entity.source_name = ref.raw_name or entity.source_name
-        entity.segmentation_prompt = ref.canonical_prompt or candidate.prompt or entity.segmentation_prompt
+        entity.segmentation_prompt = (
+            ref.canonical_prompt or candidate.prompt or entity.segmentation_prompt
+        )
         entity.image_position_hint = ref.spatial
         entity.detection_score = float(candidate.score)
         entity.detection_label = candidate.label
@@ -1333,8 +1357,7 @@ class Perception:
             candidate = assignment.candidate
             has_overlap_conflict = any(
                 (
-                    ref.class_label
-                    == used.metadata.get("_svlr_assigned_class", "")
+                    ref.class_label == used.metadata.get("_svlr_assigned_class", "")
                     and candidates_share_same_region(
                         candidate,
                         used,
@@ -1368,10 +1391,14 @@ class Perception:
                     ordinal = duplicate_seen[output_name]
                 output_name = f"{safe_instance_prefix(output_name)}_{ordinal}"
             if output_name in emitted_names:
-                print(f"[{candidate.backend} reject] duplicate entity name '{output_name}'")
+                print(
+                    f"[{candidate.backend} reject] duplicate entity name '{output_name}'"
+                )
                 continue
 
-            entity = self._make_entity_from_assignment(assignment, name_override=output_name)
+            entity = self._make_entity_from_assignment(
+                assignment, name_override=output_name
+            )
             bbox_text = ", ".join(f"{value:.1f}" for value in candidate.bbox)
             print(
                 f"[{candidate.backend} assign] '{entity.name}' <- "
@@ -1441,7 +1468,9 @@ class Perception:
                 orig_w,
                 orig_h,
             )
-            selected = sorted(candidates, key=lambda c: c.score, reverse=True)[:desired_count]
+            selected = sorted(candidates, key=lambda c: c.score, reverse=True)[
+                :desired_count
+            ]
             if not selected:
                 print(f"No segmentation found for '{prompt}', skipping.")
                 continue
@@ -1455,7 +1484,10 @@ class Perception:
 
             used_in_group = []
             for instance_idx, candidate in enumerate(selected, start=1):
-                if any(mask_iou(candidate.mask, used.mask) >= 0.75 for used in used_in_group):
+                if any(
+                    mask_iou(candidate.mask, used.mask) >= 0.75
+                    for used in used_in_group
+                ):
                     continue
                 if duplicate_group:
                     entity_name = f"{safe_instance_prefix(prompt)}_{instance_idx}"
@@ -1492,9 +1524,7 @@ class Perception:
             )
         path = Path(path_value).expanduser()
         if not path.is_file():
-            raise FileNotFoundError(
-                f"candidate {description} prompt not found: {path}"
-            )
+            raise FileNotFoundError(f"candidate {description} prompt not found: {path}")
         return path.read_text(encoding="utf-8").strip()
 
     def _candidate_refinement_template(self) -> str:
@@ -1508,15 +1538,11 @@ class Perception:
         )
 
     def _candidate_audit_template(self) -> str:
-        return self._read_candidate_prompt(
-            self.candidate_audit_prompt_file, "audit"
-        )
+        return self._read_candidate_prompt(self.candidate_audit_prompt_file, "audit")
 
     def _save_candidate_refinement_debug(self, result) -> None:
         if self._labo_capture_enabled and self._labo_episode_dir is not None:
-            result.model_input.save(
-                self._labo_episode_dir / "candidate_vlm_input.png"
-            )
+            result.model_input.save(self._labo_episode_dir / "candidate_vlm_input.png")
             self._save_labo_text(
                 "candidate_vlm_prompt.txt",
                 result.isolated_prompt or result.prompt,
@@ -1603,9 +1629,7 @@ class Perception:
             ),
         ):
             if content:
-                (output_dir / filename).write_text(
-                    content + "\n", encoding="utf-8"
-                )
+                (output_dir / filename).write_text(content + "\n", encoding="utf-8")
 
     def _segment_refined_text_candidates(
         self,
@@ -1652,9 +1676,7 @@ class Perception:
             # Nested-mask subtraction changes both the support footprint and
             # its observed height distribution. Recompute depth/world stats
             # from the final mask before asking the VLM to classify it.
-            candidates = self._validate_candidates_with_depth(
-                candidates, image_np
-            )
+            candidates = self._validate_candidates_with_depth(candidates, image_np)
         if not candidates:
             print(f"[{backend.name} refinement reject] no usable candidates")
             self.environment_description_list = []
@@ -1704,9 +1726,7 @@ class Perception:
             entity = Entity(label, self.robot_camera)
             reference = self.reference_parser.parse(entity)
             duplicate_counts[label] = duplicate_counts.get(label, 0) + 1
-            assignments.append(
-                AssignedDetection(reference, candidate, candidate.score)
-            )
+            assignments.append(AssignedDetection(reference, candidate, candidate.score))
         self.environment_description_list = self._emit_assignments(
             assignments,
             used_candidates=[],
@@ -1718,7 +1738,10 @@ class Perception:
     def _segment_text_prompt_backend(
         self, backend, image_pil, image_np, orig_w, orig_h
     ):
-        refs = [self.reference_parser.parse(entity) for entity in self.environment_description_list]
+        refs = [
+            self.reference_parser.parse(entity)
+            for entity in self.environment_description_list
+        ]
         if self.enable_candidate_vlm_refinement:
             self._segment_refined_text_candidates(
                 backend,
@@ -1785,7 +1808,9 @@ class Perception:
         assigned_ref_ids = {id(assignment.reference) for assignment in assignments}
         for ref in assignable_refs:
             if id(ref) not in assigned_ref_ids:
-                print(f"[{backend.name} reject] no global assignment for '{ref.raw_name}'")
+                print(
+                    f"[{backend.name} reject] no global assignment for '{ref.raw_name}'"
+                )
 
         self.environment_description_list = self._emit_assignments(
             assignments,
@@ -1833,8 +1858,13 @@ class Perception:
                     / max(1.0, bbox_area(closest.bbox)),
                 }
 
-    def _segment_reference_grounding_backend(self, backend, image_pil, image_np, orig_w, orig_h):
-        refs = [self.reference_parser.parse(entity) for entity in self.environment_description_list]
+    def _segment_reference_grounding_backend(
+        self, backend, image_pil, image_np, orig_w, orig_h
+    ):
+        refs = [
+            self.reference_parser.parse(entity)
+            for entity in self.environment_description_list
+        ]
         if not refs:
             print(f"[{backend.name} reject] no VLM references to localize")
             self.environment_description_list = []
@@ -1882,13 +1912,21 @@ class Perception:
         orig_w, orig_h = image_pil.size
 
         if self.segmentation_backend == "langsam":
-            self._segment_langsam_compatible(backend, image_pil, image_np, orig_w, orig_h)
+            self._segment_langsam_compatible(
+                backend, image_pil, image_np, orig_w, orig_h
+            )
         elif backend.supports_text_prompts:
-            self._segment_text_prompt_backend(backend, image_pil, image_np, orig_w, orig_h)
+            self._segment_text_prompt_backend(
+                backend, image_pil, image_np, orig_w, orig_h
+            )
         elif backend.supports_reference_grounding:
-            self._segment_reference_grounding_backend(backend, image_pil, image_np, orig_w, orig_h)
+            self._segment_reference_grounding_backend(
+                backend, image_pil, image_np, orig_w, orig_h
+            )
         else:
-            raise RuntimeError(f"Backend {backend.name} has no supported perception mode.")
+            raise RuntimeError(
+                f"Backend {backend.name} has no supported perception mode."
+            )
 
         if not self.environment_description_list:
             print(f"No objects found in {backend.name} segmentation.")
@@ -1897,7 +1935,9 @@ class Perception:
         self._refresh_debug_records()
 
     def segment_one_entity(self, entity_name: str):
-        print(f"Run Image Segmentation model {self.seg_model_name} for entity '{entity_name}'")
+        print(
+            f"Run Image Segmentation model {self.seg_model_name} for entity '{entity_name}'"
+        )
         backend = self._get_segmentation_backend()
         image_source = (
             self.segmentation_image
@@ -1921,7 +1961,9 @@ class Perception:
             )
             assignments = [
                 AssignedDetection(ref, candidate, candidate.score)
-                for candidate in sorted(candidates, key=lambda c: c.score, reverse=True)[:1]
+                for candidate in sorted(
+                    candidates, key=lambda c: c.score, reverse=True
+                )[:1]
             ]
         elif backend.supports_reference_grounding:
             candidates = self._collect_reference_candidates(
@@ -1946,7 +1988,9 @@ class Perception:
             print(f"No segmentation found for '{entity_name}', skipping.")
             return False
 
-        entity = self._make_entity_from_assignment(assignments[0], name_override=entity_name)
+        entity = self._make_entity_from_assignment(
+            assignments[0], name_override=entity_name
+        )
         entity.found = True
         entity.tracked = True
 
@@ -1971,7 +2015,9 @@ class Perception:
             if existing_entity.name == entity_name:
                 self.environment_description_list[idx] = entity
                 self._update_scene_graph()
-                self.build_frame_with_masks_and_centers(np.array(self.image.convert("RGB")))
+                self.build_frame_with_masks_and_centers(
+                    np.array(self.image.convert("RGB"))
+                )
                 self._refresh_debug_records()
                 return True
         self.environment_description_list.append(entity)
@@ -2026,10 +2072,14 @@ class Perception:
                     str(entity.name),
                 )
             )
-            roles = ("left", "right") if len(positioned) == 2 else (
-                "left",
-                "middle",
-                "right",
+            roles = (
+                ("left", "right")
+                if len(positioned) == 2
+                else (
+                    "left",
+                    "middle",
+                    "right",
+                )
             )
             for role, entity in zip(roles, positioned):
                 entity.image_position_hint = role

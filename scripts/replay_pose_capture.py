@@ -124,7 +124,9 @@ def analyse(sample_dir, ground_truth, depth_histogram=None):
         "notes": [],
         "recorded": capture["result"].get("robot_frame_pose"),
         "recorded_estimator": (
-            "depth_histogram" if capture_used_depth_histogram(capture) else "top_surface"
+            "depth_histogram"
+            if capture_used_depth_histogram(capture)
+            else "top_surface"
         ),
         "replayed_estimator": (
             "depth_histogram"
@@ -160,9 +162,7 @@ def analyse(sample_dir, ground_truth, depth_histogram=None):
             inside = world[mask_bool]
             finite = int(np.isfinite(inside).all(axis=1).sum())
             report["mask_pixels"] = int(mask_bool.sum())
-            report["depth_coverage"] = (
-                finite / max(1, int(mask_bool.sum()))
-            )
+            report["depth_coverage"] = finite / max(1, int(mask_bool.sum()))
             if report["depth_coverage"] < 0.5:
                 report["notes"].append(
                     f"DEPTH COVERAGE {report['depth_coverage']:.0%} inside the mask"
@@ -227,12 +227,15 @@ def analyse(sample_dir, ground_truth, depth_histogram=None):
         other_variant = [float(other_centre[0]), float(other_centre[1]), *replayed[2:]]
     if replayed is not None and stats is not None:
         try:
-            grasp_point = [float(value) for value in stats["asymmetric_grasp_point_m"][:3]]
+            grasp_point = [
+                float(value) for value in stats["asymmetric_grasp_point_m"][:3]
+            ]
         except (KeyError, TypeError, ValueError):
             grasp_point = None
         if grasp_point is not None and len(grasp_point) == 3:
             report["asymmetric_shift_mm"] = float(
-                np.linalg.norm(np.asarray(grasp_point) - np.asarray(replayed[:3])) * 1000
+                np.linalg.norm(np.asarray(grasp_point) - np.asarray(replayed[:3]))
+                * 1000
             )
             replayed = [*grasp_point, *replayed[3:]]
             # The override discards the lateral centre entirely, so both
@@ -245,7 +248,8 @@ def analyse(sample_dir, ground_truth, depth_histogram=None):
     recorded = report["recorded"]
     if replayed is not None and recorded is not None:
         drift = np.linalg.norm(
-            np.asarray(replayed[:3], dtype=float) - np.asarray(recorded[:3], dtype=float)
+            np.asarray(replayed[:3], dtype=float)
+            - np.asarray(recorded[:3], dtype=float)
         )
         report["replay_drift_mm"] = float(drift * 1000.0)
         other_name = "top-surface" if using_band else "depth-band"

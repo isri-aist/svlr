@@ -30,7 +30,9 @@ def test_rgb_and_depth_are_replayed_together():
     assert frame.color_bgr.shape[:2] == frame.depth_image_m.shape
     assert frame.depth_image_m.dtype == np.float32
     # The stored .npy is uint16 millimetres; the pipeline expects metres.
-    valid = frame.depth_image_m[np.isfinite(frame.depth_image_m) & (frame.depth_image_m > 0)]
+    valid = frame.depth_image_m[
+        np.isfinite(frame.depth_image_m) & (frame.depth_image_m > 0)
+    ]
     assert 0.2 < float(np.median(valid)) < 3.0
     assert frame.depth_frame.get_distance(424, 240) == pytest.approx(
         float(frame.depth_image_m[240, 424]), abs=1e-6

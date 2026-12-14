@@ -31,7 +31,11 @@ import contextlib
 import io
 from dataclasses import dataclass
 
-from scripts.prompt_scene import PromptScene, SceneReconstructionError, parse_prompt_scene
+from scripts.prompt_scene import (
+    PromptScene,
+    SceneReconstructionError,
+    parse_prompt_scene,
+)
 from src.action import ActionManager
 from src.world_memory import WorldMemory
 
@@ -92,7 +96,12 @@ def _freeze_commands(robot_actions) -> tuple:
                 value = command[key]
                 if isinstance(value, (list, tuple)):
                     entry.append(
-                        (key, tuple(round(float(item), COMMAND_PRECISION) for item in value))
+                        (
+                            key,
+                            tuple(
+                                round(float(item), COMMAND_PRECISION) for item in value
+                            ),
+                        )
                     )
                 elif isinstance(value, (int, float)) and not isinstance(value, bool):
                     entry.append((key, round(float(value), COMMAND_PRECISION)))
@@ -184,7 +193,10 @@ class DeploymentComparison:
     def report(self) -> str:
         """Inspectable record of both replays, written next to the eval output."""
 
-        parts = [f"verdict: {'MATCH' if self.matched else 'MISMATCH'} ({self.reason})", ""]
+        parts = [
+            f"verdict: {'MATCH' if self.matched else 'MISMATCH'} ({self.reason})",
+            "",
+        ]
         if self.expected is not None and self.actual is not None:
             parts.append(
                 f"low-level robot commands: {len(self.expected.commands)} expected, "
@@ -207,7 +219,9 @@ class DeploymentComparison:
             parts.append("")
         for label, plan in (("expected", self.expected), ("actual", self.actual)):
             if plan is not None and plan.log:
-                parts.extend([f"===== {label}: deployment log =====", plan.log.strip(), ""])
+                parts.extend(
+                    [f"===== {label}: deployment log =====", plan.log.strip(), ""]
+                )
         return "\n".join(parts)
 
 
@@ -231,7 +245,10 @@ def compare_answers(
     # the golden is wrong; scoring the model against it would be meaningless.
     if expected.rejected:
         return DeploymentComparison(
-            False, "expected plan was rejected by the deployment resolver", expected, None
+            False,
+            "expected plan was rejected by the deployment resolver",
+            expected,
+            None,
         )
     if expected.empty:
         return DeploymentComparison(
@@ -241,7 +258,10 @@ def compare_answers(
     actual = replay.replay(scene, actual_text)
     if actual.rejected:
         return DeploymentComparison(
-            False, "model plan was rejected by the deployment resolver", expected, actual
+            False,
+            "model plan was rejected by the deployment resolver",
+            expected,
+            actual,
         )
     if actual.empty:
         return DeploymentComparison(

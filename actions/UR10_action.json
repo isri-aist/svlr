@@ -2,7 +2,15 @@
   "robot_name": "UR10",
   "description": "The UR10 is a collaborative robot (cobot) arm developed by Universal Robots. The UR10 has a payload capacity of 10 kilograms (22 pounds) and a reach of 1300 millimeters (51.2 inches).",
   "init_pose": {
-    "pos_end_effector": [0.33, 0.6, 0.47, 0.01, 0.78, -0.63, 0.01],
+    "pos_end_effector": [
+      0.33,
+      0.6,
+      0.47,
+      0.01,
+      0.78,
+      -0.63,
+      0.01
+    ],
     "gripper": 220
   },
   "gripper": {

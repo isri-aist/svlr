@@ -1301,9 +1301,7 @@ class RobotCamera:
             )
 
         if len(self.robot_last_pose) < 7:
-            raise ValueError(
-                "robot_last_pose doit contenir " "[x, y, z, qx, qy, qz, qw]"
-            )
+            raise ValueError("robot_last_pose doit contenir [x, y, z, qx, qy, qz, qw]")
 
         # ---------------------------------------------------------
         # Chaîne complète : p_base = T_base_tcp @ T_tcp_camera @ p_camera

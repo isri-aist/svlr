@@ -71,7 +71,12 @@ class SegmentationBackendConfig:
             return "qwen3_vl_sam3"
         if backend in {"sam3", "sam3_scene"}:
             return "sam3"
-        if backend in {"locateanything", "locate_anything", "locateanything_sam2", "locate_anything_sam2"}:
+        if backend in {
+            "locateanything",
+            "locate_anything",
+            "locateanything_sam2",
+            "locate_anything_sam2",
+        }:
             return "locateanything_sam2"
         if backend in {"locateanything_sam3", "locate_anything_sam3"}:
             return "locateanything_sam3"
@@ -86,7 +91,9 @@ class SegmentationBackendAdapter:
     def predict_text(self, image_pil, prompt: str) -> dict[str, Any]:
         raise NotImplementedError
 
-    def predict_references(self, image_pil, references: list[str], candidate_objects=None) -> dict[str, Any]:
+    def predict_references(
+        self, image_pil, references: list[str], candidate_objects=None
+    ) -> dict[str, Any]:
         raise NotImplementedError
 
 
@@ -140,7 +147,9 @@ class GroundedSAM2BackendAdapter(SegmentationBackendAdapter):
 class Qwen3VLBBoxSAM2BackendAdapter(SegmentationBackendAdapter):
     supports_reference_grounding = True
 
-    def __init__(self, config: SegmentationBackendConfig, device: str, mask_backend: str = "sam2"):
+    def __init__(
+        self, config: SegmentationBackendConfig, device: str, mask_backend: str = "sam2"
+    ):
         self.config = config
         self.device = device
         self.mask_backend = mask_backend
@@ -172,7 +181,9 @@ class Qwen3VLBBoxSAM2BackendAdapter(SegmentationBackendAdapter):
             )
         return self._model
 
-    def predict_references(self, image_pil, references: list[str], candidate_objects=None) -> dict[str, Any]:
+    def predict_references(
+        self, image_pil, references: list[str], candidate_objects=None
+    ) -> dict[str, Any]:
         return self._load().predict(
             image_pil=image_pil,
             references=references,
@@ -211,7 +222,9 @@ class SAM3BackendAdapter(SegmentationBackendAdapter):
 class LocateAnythingBackendAdapter(SegmentationBackendAdapter):
     supports_reference_grounding = True
 
-    def __init__(self, config: SegmentationBackendConfig, device: str, mask_backend: str):
+    def __init__(
+        self, config: SegmentationBackendConfig, device: str, mask_backend: str
+    ):
         self.config = config
         self.device = device
         self.mask_backend = mask_backend
@@ -220,7 +233,9 @@ class LocateAnythingBackendAdapter(SegmentationBackendAdapter):
 
     def _load(self):
         if self._model is None:
-            from src.perception_optional.locate_anything_backend.backend import LocateAnythingBackend
+            from src.perception_optional.locate_anything_backend.backend import (
+                LocateAnythingBackend,
+            )
 
             self._model = LocateAnythingBackend(
                 provider=self.config.locateanything_provider,
@@ -245,7 +260,9 @@ class LocateAnythingBackendAdapter(SegmentationBackendAdapter):
             )
         return self._model
 
-    def predict_references(self, image_pil, references: list[str], candidate_objects=None) -> dict[str, Any]:
+    def predict_references(
+        self, image_pil, references: list[str], candidate_objects=None
+    ) -> dict[str, Any]:
         return self._load().predict_references(
             image_pil=image_pil,
             references=references,
@@ -253,7 +270,9 @@ class LocateAnythingBackendAdapter(SegmentationBackendAdapter):
         )
 
 
-def create_segmentation_backend(config: SegmentationBackendConfig, device: str) -> SegmentationBackendAdapter:
+def create_segmentation_backend(
+    config: SegmentationBackendConfig, device: str
+) -> SegmentationBackendAdapter:
     backend = config.normalized_backend()
     if backend == "langsam":
         return LangSAMBackendAdapter()

@@ -58,8 +58,7 @@ def offset_problem(offset) -> Optional[str]:
     for component in offset:
         if not isinstance(component, dict):
             return (
-                "each offset component must be an object with direction and "
-                "distance_cm"
+                "each offset component must be an object with direction and distance_cm"
             )
         direction = component.get("direction")
         if direction not in (*OFFSET_DIRECTIONS, SAME_DIRECTION):

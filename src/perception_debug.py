@@ -40,7 +40,9 @@ class PerceptionOverlayRenderer:
 
         frame = cv.cvtColor(frame_rgb, cv.COLOR_RGB2BGR)
         overlay = frame.copy()
-        entity_list = [entity for entity in entities or [] if getattr(entity, "found", False)]
+        entity_list = [
+            entity for entity in entities or [] if getattr(entity, "found", False)
+        ]
 
         for idx, entity in enumerate(entity_list):
             mask = getattr(entity, "mask", None)
@@ -55,7 +57,9 @@ class PerceptionOverlayRenderer:
             mask_bool = mask > 127
             overlay = np.where(mask_bool[..., None], color_img, overlay)
 
-        blended = cv.addWeighted(frame, 1.0 - self.mask_opacity, overlay, self.mask_opacity, 0)
+        blended = cv.addWeighted(
+            frame, 1.0 - self.mask_opacity, overlay, self.mask_opacity, 0
+        )
 
         for idx, entity in enumerate(entity_list):
             bbox = getattr(entity, "bbox", None)
@@ -277,8 +281,7 @@ class PerceptionOverlayRenderer:
         ]
 
         candidate_rects = [
-            self._clamp_rect(x, y, width, height, image_shape)
-            for x, y in candidates
+            self._clamp_rect(x, y, width, height, image_shape) for x, y in candidates
         ]
         seen = set()
         unique_rects = []

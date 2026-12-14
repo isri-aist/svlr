@@ -170,7 +170,9 @@ class PromptScene:
             entity = entities[obj.name]
             position = list(entity.robot_frame_pos)
             position[2] = float(support.robot_frame_pos[2]) + OBJECT_HEIGHT_M
-            _place(entity, position[0], position[1], position[2] - OBJECT_HEIGHT_M / 2.0)
+            _place(
+                entity, position[0], position[1], position[2] - OBJECT_HEIGHT_M / 2.0
+            )
 
         for obj in self.objects:
             if obj.subregion_labels:
@@ -255,7 +257,10 @@ def _section(prompt_text: str, header: str, stop_headers: tuple[str, ...]) -> li
     collected = []
     for line in lines[start + 1 :]:
         if line.strip() in stop_headers or (
-            line and not line[0].isspace() and not line.startswith("-") and line.rstrip().endswith(":")
+            line
+            and not line[0].isspace()
+            and not line.startswith("-")
+            and line.rstrip().endswith(":")
         ):
             break
         if line.strip():
@@ -307,7 +312,9 @@ def _parse_environment(prompt_text: str) -> list[SceneObject]:
         objects.append(current)
 
     if not objects:
-        raise SceneReconstructionError("prompt declares no Environment Description objects")
+        raise SceneReconstructionError(
+            "prompt declares no Environment Description objects"
+        )
     return objects
 
 
@@ -323,7 +330,9 @@ def _parse_details(details: str | None) -> dict[str, str]:
     return parsed
 
 
-def _parse_image_order(prompt_text: str, objects: list[SceneObject]) -> dict[str, list[str]]:
+def _parse_image_order(
+    prompt_text: str, objects: list[SceneObject]
+) -> dict[str, list[str]]:
     """Turn "- cube: left red cube -> right red cube" back into executable names."""
 
     by_alias = {obj.alias: obj.name for obj in objects if obj.alias}
@@ -390,7 +399,9 @@ def _parse_scene_graph(prompt_text: str, objects: list[SceneObject]) -> None:
     for line in _section(
         prompt_text,
         "Strong support/free facts:",
-        ("Current symbolic slot occupancy (use these exact slot names for the next exchange):",),
+        (
+            "Current symbolic slot occupancy (use these exact slot names for the next exchange):",
+        ),
     ):
         stripped = line.strip()
         if not stripped.startswith("- "):
@@ -435,10 +446,14 @@ def _parse_robot_profile(prompt_text: str) -> tuple[str, dict]:
     """Identify the robot from the description PromptGenerator copied verbatim."""
 
     match = re.search(
-        r"^Description of the robot:\n(?P<description>.+?)\n\n", prompt_text, re.MULTILINE | re.DOTALL
+        r"^Description of the robot:\n(?P<description>.+?)\n\n",
+        prompt_text,
+        re.MULTILINE | re.DOTALL,
     )
     if match is None:
-        raise SceneReconstructionError("prompt has no 'Description of the robot:' section")
+        raise SceneReconstructionError(
+            "prompt has no 'Description of the robot:' section"
+        )
 
     description = match.group("description").strip()
     profiles = _robot_profiles()

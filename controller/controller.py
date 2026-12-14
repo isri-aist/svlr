@@ -304,9 +304,7 @@ class Controller:
                             self.robot_searching_for_entity = True
                             self.node.reset_end_action()
                             self.end_action_received = True
-                            self.controller.action.robot_action_class.current_action_step -= (
-                                1
-                            )
+                            self.controller.action.robot_action_class.current_action_step -= 1
                             break
                     if not self.robot_searching_for_entity:
                         self.final_action = self.controller.get_current_action()

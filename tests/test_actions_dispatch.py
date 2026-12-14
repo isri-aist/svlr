@@ -108,9 +108,9 @@ def test_declared_actions_exist_as_methods(robot_name):
     robot = call_robot_class(robot_name)
 
     for action in robot.robot_info["actions"]:
-        assert callable(
-            getattr(robot, action["name"], None)
-        ), f"{robot_name} JSON declares {action['name']!r} with no matching method"
+        assert callable(getattr(robot, action["name"], None)), (
+            f"{robot_name} JSON declares {action['name']!r} with no matching method"
+        )
 
 
 @pytest.mark.parametrize("robot_name", ROBOTS)

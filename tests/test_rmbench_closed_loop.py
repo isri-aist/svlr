@@ -134,15 +134,14 @@ def test_active_batch_reobserves_and_replans_with_completed_history():
 
     instance._process_llm_once = plan
     instance._process_vlm_core = perceive
+
     def wait_for_batch(*_):
         outcome = next(outcomes)
         if outcome == "batch_completed":
             instance.controller.world_memory.completed_batch_history.append(
                 {
                     "actions": [{"action": "press", "target": "button"}],
-                    "arrangement_after": {
-                        "blue cube": "red cube initial position"
-                    },
+                    "arrangement_after": {"blue cube": "red cube initial position"},
                     "external_outcome": "pending",
                 }
             )
@@ -156,9 +155,10 @@ def test_active_batch_reobserves_and_replans_with_completed_history():
     assert len(prompts) == 2
     assert "active_after_previous_cycle" in prompts[1]
     assert "blue cube" in prompts[1]
-    assert instance.controller.world_memory.completed_batch_history[-1][
-        "external_outcome"
-    ] == "episode_active"
+    assert (
+        instance.controller.world_memory.completed_batch_history[-1]["external_outcome"]
+        == "episode_active"
+    )
     assert instance.camera_controller.stop_calls == 0
 
 

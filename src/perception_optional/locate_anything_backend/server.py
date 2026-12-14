@@ -8,7 +8,9 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from PIL import Image
 
-from src.perception_optional.locate_anything_backend.backend import LocateAnythingBackend
+from src.perception_optional.locate_anything_backend.backend import (
+    LocateAnythingBackend,
+)
 
 
 class GroundReferencesPayload(BaseModel):
@@ -24,14 +26,20 @@ def create_app(backend: LocateAnythingBackend) -> FastAPI:
 
     @app.post("/ground_references")
     def ground_references(payload: GroundReferencesPayload) -> dict[str, Any]:
-        image = Image.open(backend._bytes_from_b64(payload.image_png_b64)).convert("RGB")
+        image = Image.open(backend._bytes_from_b64(payload.image_png_b64)).convert(
+            "RGB"
+        )
         old_mask_backend = backend.mask_backend
         old_max_boxes = backend.max_boxes_per_reference
         try:
             if payload.mask_backend:
-                backend.mask_backend = str(payload.mask_backend).strip().lower().replace("-", "_")
+                backend.mask_backend = (
+                    str(payload.mask_backend).strip().lower().replace("-", "_")
+                )
             if payload.max_boxes_per_reference is not None:
-                backend.max_boxes_per_reference = max(1, int(payload.max_boxes_per_reference))
+                backend.max_boxes_per_reference = max(
+                    1, int(payload.max_boxes_per_reference)
+                )
             result = backend._predict_local(
                 image,
                 [str(ref) for ref in payload.references],
@@ -48,7 +56,10 @@ def create_app(backend: LocateAnythingBackend) -> FastAPI:
             if mask is not None:
                 item["mask_npy_b64"] = backend._npy_to_b64(mask)
             detections.append(item)
-        return {"detections": detections, "raw_response": result.get("raw_response", "")}
+        return {
+            "detections": detections,
+            "raw_response": result.get("raw_response", ""),
+        }
 
     @app.get("/health")
     def health():
@@ -58,14 +69,20 @@ def create_app(backend: LocateAnythingBackend) -> FastAPI:
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Run the optional LocateAnything worker for SVLR")
+    parser = argparse.ArgumentParser(
+        description="Run the optional LocateAnything worker for SVLR"
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7869)
     parser.add_argument("--model", default="nvidia/LocateAnything-3B")
-    parser.add_argument("--generation-mode", default="hybrid", choices=["fast", "slow", "hybrid"])
+    parser.add_argument(
+        "--generation-mode", default="hybrid", choices=["fast", "slow", "hybrid"]
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-new-tokens", type=int, default=256)
-    parser.add_argument("--mask-backend", default="sam2", choices=["none", "sam2", "sam3"])
+    parser.add_argument(
+        "--mask-backend", default="sam2", choices=["none", "sam2", "sam3"]
+    )
     parser.add_argument("--sam2-repo-path", default="")
     parser.add_argument("--sam2-checkpoint", default="")
     parser.add_argument("--sam2-config", default="configs/sam2.1/sam2.1_hiera_l.yaml")

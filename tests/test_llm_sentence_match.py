@@ -362,9 +362,18 @@ COVER_EXPECTED_PLAN = [
     {"action": "pick_and_place", "parameters": ["left numbercard 1", "blue cube"]},
     {"action": "pick_and_place", "parameters": ["middle numbercard 1", "green cube"]},
     {"action": "pick_and_place", "parameters": ["right numbercard 1", "red cube"]},
-    {"action": "pick_and_place", "parameters": ["right numbercard 1", "right numbercard 1 initial position"]},
-    {"action": "pick_and_place", "parameters": ["middle numbercard 1", "middle numbercard 1 initial position"]},
-    {"action": "pick_and_place", "parameters": ["left numbercard 1", "left numbercard 1 initial position"]},
+    {
+        "action": "pick_and_place",
+        "parameters": ["right numbercard 1", "right numbercard 1 initial position"],
+    },
+    {
+        "action": "pick_and_place",
+        "parameters": ["middle numbercard 1", "middle numbercard 1 initial position"],
+    },
+    {
+        "action": "pick_and_place",
+        "parameters": ["left numbercard 1", "left numbercard 1 initial position"],
+    },
 ]
 
 # Verbatim from ollama_eval_results_qwen38_thinking/cover_blocks/qwen3.8_27b/
@@ -373,9 +382,18 @@ COVER_ACTUAL_PLAN = [
     {"action": "pick_and_place", "parameters": ["left numbercard", "blue cube"]},
     {"action": "pick_and_place", "parameters": ["middle numbercard", "green cube"]},
     {"action": "pick_and_place", "parameters": ["right numbercard", "red cube"]},
-    {"action": "pick_and_place", "parameters": ["right numbercard", "right numbercard 1 initial position"]},
-    {"action": "pick_and_place", "parameters": ["middle numbercard", "middle numbercard 1 initial position"]},
-    {"action": "pick_and_place", "parameters": ["left numbercard", "left numbercard 1 initial position"]},
+    {
+        "action": "pick_and_place",
+        "parameters": ["right numbercard", "right numbercard 1 initial position"],
+    },
+    {
+        "action": "pick_and_place",
+        "parameters": ["middle numbercard", "middle numbercard 1 initial position"],
+    },
+    {
+        "action": "pick_and_place",
+        "parameters": ["left numbercard", "left numbercard 1 initial position"],
+    },
 ]
 
 
@@ -421,7 +439,10 @@ def test_plan_rejects_swapped_pick_and_destination(covers):
 
 def test_plan_rejects_extra_parameter(numbercards):
     wrong = [dict(step) for step in COVER_ACTUAL_PLAN]
-    wrong[0] = {"action": "pick_and_place", "parameters": ["left numbercard", "blue cube", "red cube"]}
+    wrong[0] = {
+        "action": "pick_and_place",
+        "parameters": ["left numbercard", "blue cube", "red cube"],
+    }
     assert not plans_match(wrong, COVER_EXPECTED_PLAN, numbercards)
 
 
@@ -432,13 +453,28 @@ def test_plan_rejects_a_non_list_answer(numbercards):
 def test_plan_matches_underscored_alias_swap(breadbaskets):
     expected = [
         {"action": "pick_and_place", "parameters": ["red_cube_1", "right breadbasket"]},
-        {"action": "pick_and_place", "parameters": ["red_cube_2", "red_cube_1 initial position"]},
-        {"action": "pick_and_place", "parameters": ["red_cube_1", "red_cube_2 initial position"]},
+        {
+            "action": "pick_and_place",
+            "parameters": ["red_cube_2", "red_cube_1 initial position"],
+        },
+        {
+            "action": "pick_and_place",
+            "parameters": ["red_cube_1", "red_cube_2 initial position"],
+        },
     ]
     actual = [
-        {"action": "pick_and_place", "parameters": ["left red cube", "right breadbasket"]},
-        {"action": "pick_and_place", "parameters": ["right red cube", "left red cube initial position"]},
-        {"action": "pick_and_place", "parameters": ["left red cube", "right red cube initial position"]},
+        {
+            "action": "pick_and_place",
+            "parameters": ["left red cube", "right breadbasket"],
+        },
+        {
+            "action": "pick_and_place",
+            "parameters": ["right red cube", "left red cube initial position"],
+        },
+        {
+            "action": "pick_and_place",
+            "parameters": ["left red cube", "right red cube initial position"],
+        },
     ]
     assert plans_match(actual, expected, breadbaskets)
 
@@ -448,7 +484,10 @@ def test_plan_rejects_wrong_temporary_destination(breadbaskets):
         {"action": "pick_and_place", "parameters": ["red_cube_1", "right breadbasket"]},
     ]
     actual = [
-        {"action": "pick_and_place", "parameters": ["left red cube", "middle breadbasket"]},
+        {
+            "action": "pick_and_place",
+            "parameters": ["left red cube", "middle breadbasket"],
+        },
     ]
     assert not plans_match(actual, expected, breadbaskets)
 
@@ -535,7 +574,9 @@ def test_indexed_support_alias_matches(indexed_breadbaskets, actual, expected):
         ("breadbasket", "breadbasket_1"),
     ],
 )
-def test_indexed_support_index_and_role_stay_significant(indexed_breadbaskets, actual, expected):
+def test_indexed_support_index_and_role_stay_significant(
+    indexed_breadbaskets, actual, expected
+):
     assert not phrases_match(actual, expected, indexed_breadbaskets)
 
 

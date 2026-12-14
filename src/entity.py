@@ -39,7 +39,9 @@ class Entity:
         self.pick_robot_frame_pos = None  # final XYZ consumed by the pick primitive
         self.camera_frame_pos = None  # (x, y, z) in camera coordinates
         self.robot_frame_pos = None  # (x, y, z) in robot coordinates
-        self.found = False  # Whether the entity has been detected by the VLM/segmentation
+        self.found = (
+            False  # Whether the entity has been detected by the VLM/segmentation
+        )
         self.tracked = False  # Whether the entity is currently being tracked
         self.need_to_be_tracked = False  # Whether the entity needs to be tracked, working only if the entity has been found at least once
         self.robot_camera = robot_camera
@@ -158,8 +160,12 @@ class Entity:
         self.distance_sample_count = int(estimate.distance_sample_count)
         self.distance_valid_ratio = float(estimate.distance_valid_ratio)
         self.distance_source = getattr(estimate, "distance_source", "invalid")
-        self.distance_candidate_count = int(getattr(estimate, "candidate_sample_count", 0))
-        self.distance_raw_valid_count = int(getattr(estimate, "raw_valid_sample_count", 0))
+        self.distance_candidate_count = int(
+            getattr(estimate, "candidate_sample_count", 0)
+        )
+        self.distance_raw_valid_count = int(
+            getattr(estimate, "raw_valid_sample_count", 0)
+        )
         self.distance_raw_median_m = getattr(estimate, "raw_median_m", None)
         self.distance_mask_pixel_count = int(getattr(estimate, "mask_pixel_count", 0))
 
@@ -258,7 +264,9 @@ class Entity:
                                     )
                             grasp_point = stats.get("asymmetric_grasp_point_m")
                             try:
-                                grasp_point = [float(value) for value in grasp_point[:3]]
+                                grasp_point = [
+                                    float(value) for value in grasp_point[:3]
+                                ]
                             except (TypeError, ValueError):
                                 grasp_point = None
                             if grasp_point is not None and len(grasp_point) == 3:
@@ -268,10 +276,14 @@ class Entity:
                                     "asymmetric_narrow_section"
                                 )
                 else:
-                    projection_depth_m = self.distance_m if self.distance_valid else None
-                    self.camera_frame_pos = self.robot_camera.pixel_to_camera_coordinates(
-                        list(pixel_pos),
-                        projection_depth_m=projection_depth_m,
+                    projection_depth_m = (
+                        self.distance_m if self.distance_valid else None
+                    )
+                    self.camera_frame_pos = (
+                        self.robot_camera.pixel_to_camera_coordinates(
+                            list(pixel_pos),
+                            projection_depth_m=projection_depth_m,
+                        )
                     )
                     self.robot_frame_pos = self.robot_camera.camera_to_robot(
                         list(self.camera_frame_pos)

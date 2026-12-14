@@ -28,6 +28,7 @@ import requests
 import torch
 from PIL import Image
 
+
 class Qwen3VLBBoxSAM2Backend:
     """Use Qwen3-VL for bbox grounding and SAM2/SAM3 for masks.
 
@@ -70,8 +71,12 @@ class Qwen3VLBBoxSAM2Backend:
         self.ollama_url = str(ollama_url or "http://127.0.0.1:11434").rstrip("/")
         self.timeout = float(timeout)
         self.temperature = float(temperature)
-        self.coordinate_mode = str(coordinate_mode or "qwen_relative_1000").strip().lower()
-        self.mask_backend = str(mask_backend or "sam2").strip().lower().replace("-", "_")
+        self.coordinate_mode = (
+            str(coordinate_mode or "qwen_relative_1000").strip().lower()
+        )
+        self.mask_backend = (
+            str(mask_backend or "sam2").strip().lower().replace("-", "_")
+        )
         self.sam3_provider = sam3_provider
         self.sam3_server_url = sam3_server_url
         self.sam3_repo_path = sam3_repo_path
@@ -165,7 +170,9 @@ class Qwen3VLBBoxSAM2Backend:
             return json.loads(text)
         except json.JSONDecodeError:
             # Last-resort extraction for models that add a few words around JSON.
-            start_candidates = [idx for idx in [text.find("["), text.find("{")] if idx >= 0]
+            start_candidates = [
+                idx for idx in [text.find("["), text.find("{")] if idx >= 0
+            ]
             if not start_candidates:
                 raise
             start = min(start_candidates)
@@ -192,11 +199,26 @@ class Qwen3VLBBoxSAM2Backend:
                 continue
             found = item.get("found", item.get("visible", True))
             if isinstance(found, str):
-                found = found.strip().lower() not in {"false", "no", "not_found", "missing"}
+                found = found.strip().lower() not in {
+                    "false",
+                    "no",
+                    "not_found",
+                    "missing",
+                }
             if found is False:
                 continue
-            label = item.get("name") or item.get("label") or item.get("object") or item.get("entity")
-            bbox = item.get("bbox_2d") or item.get("bbox") or item.get("box") or item.get("bounding_box")
+            label = (
+                item.get("name")
+                or item.get("label")
+                or item.get("object")
+                or item.get("entity")
+            )
+            bbox = (
+                item.get("bbox_2d")
+                or item.get("bbox")
+                or item.get("box")
+                or item.get("bounding_box")
+            )
             if isinstance(bbox, dict):
                 bbox = [bbox.get(k) for k in ("x1", "y1", "x2", "y2")]
             if not label or bbox is None:
@@ -207,21 +229,34 @@ class Qwen3VLBBoxSAM2Backend:
                 continue
             if len(bbox) != 4:
                 continue
-            score = item.get("confidence", item.get("score", item.get("probability", 1.0)))
+            score = item.get(
+                "confidence", item.get("score", item.get("probability", 1.0))
+            )
             try:
                 score = float(score)
             except Exception:
                 score = 1.0
-            normalized.append({"name": str(label).strip(), "bbox": bbox, "score": score, "raw": item})
+            normalized.append(
+                {"name": str(label).strip(), "bbox": bbox, "score": score, "raw": item}
+            )
         return normalized
 
-    def _build_prompt(self, references: Iterable[str], candidate_objects: Iterable[str], image_size: tuple[int, int]) -> str:
+    def _build_prompt(
+        self,
+        references: Iterable[str],
+        candidate_objects: Iterable[str],
+        image_size: tuple[int, int],
+    ) -> str:
         width, height = image_size
         refs = [str(item).strip() for item in references if str(item).strip()]
-        candidates = [str(item).strip() for item in candidate_objects if str(item).strip()]
+        candidates = [
+            str(item).strip() for item in candidate_objects if str(item).strip()
+        ]
         candidate_text = ""
         if candidates:
-            candidate_text = "\nAllowed broad object vocabulary:\n" + "\n".join(f"- {item}" for item in candidates)
+            candidate_text = "\nAllowed broad object vocabulary:\n" + "\n".join(
+                f"- {item}" for item in candidates
+            )
 
         refs_text = "\n".join(f"- {item}" for item in refs)
         return f"""You are doing precise 2D object grounding for a robot.
@@ -247,7 +282,9 @@ Output schema:
 ]
 """
 
-    def _compact_ollama_response_for_debug(self, data: dict[str, Any]) -> dict[str, Any]:
+    def _compact_ollama_response_for_debug(
+        self, data: dict[str, Any]
+    ) -> dict[str, Any]:
         """Return a small, safe summary of an Ollama response for debug logs."""
         if not isinstance(data, dict):
             return {"type": type(data).__name__}
@@ -390,7 +427,12 @@ Output schema:
         parsed = self._json_from_text(raw_text)
         return raw_text, self._normalize_detection_list(parsed), data
 
-    def _call_ollama(self, image_pil: Image.Image, references: list[str], candidate_objects: list[str]) -> tuple[str, list[dict[str, Any]]]:
+    def _call_ollama(
+        self,
+        image_pil: Image.Image,
+        references: list[str],
+        candidate_objects: list[str],
+    ) -> tuple[str, list[dict[str, Any]]]:
         prompt = self._build_prompt(references, candidate_objects, image_pil.size)
         image_b64 = self._image_to_base64(image_pil)
 
@@ -426,7 +468,9 @@ Output schema:
                 )
                 last_debug = debug
             except Exception as exc:
-                errors.append(f"endpoint={endpoint} format={use_format}: {type(exc).__name__}: {exc}")
+                errors.append(
+                    f"endpoint={endpoint} format={use_format}: {type(exc).__name__}: {exc}"
+                )
                 # Try the next API/format combination before failing.
                 continue
 
@@ -434,14 +478,19 @@ Output schema:
         for line in errors:
             print("  - " + line[:1000])
         if last_debug is not None:
-            print("[qwen3-vl bbox ollama last_debug] " + json.dumps(last_debug, ensure_ascii=False))
+            print(
+                "[qwen3-vl bbox ollama last_debug] "
+                + json.dumps(last_debug, ensure_ascii=False)
+            )
         raise ValueError(
             "Qwen3-VL bbox call failed or returned no usable detections. "
             "Check that Ollama is >=0.12.7, that the model name is correct "
             f"(current: {self.model!r}), and inspect the debug lines above."
         )
 
-    def _bbox_to_pixels(self, bbox: list[float], image_size: tuple[int, int]) -> list[float] | None:
+    def _bbox_to_pixels(
+        self, bbox: list[float], image_size: tuple[int, int]
+    ) -> list[float] | None:
         width, height = image_size
         x0, y0, x1, y1 = [float(v) for v in bbox]
 
@@ -474,7 +523,9 @@ Output schema:
             return None
         return [x0, y0, x1, y1]
 
-    def _segment_boxes(self, image_pil: Image.Image, detections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _segment_boxes(
+        self, image_pil: Image.Image, detections: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         image_source = np.asarray(image_pil.convert("RGB")).copy()
         h, w = image_source.shape[:2]
         converted = []
@@ -487,9 +538,13 @@ Output schema:
         if not converted:
             return []
 
-        input_boxes = np.asarray([det["bbox_px"] for det in converted], dtype=np.float32)
+        input_boxes = np.asarray(
+            [det["bbox_px"] for det in converted], dtype=np.float32
+        )
         if self.mask_backend == "sam3":
-            return self._segment_converted_boxes_with_sam3(image_pil, converted, input_boxes)
+            return self._segment_converted_boxes_with_sam3(
+                image_pil, converted, input_boxes
+            )
 
         self.sam2_predictor.set_image(image_source)
         autocast_ctx = (
@@ -516,7 +571,11 @@ Output schema:
                     sam_scores = np.asarray(sam_scores).squeeze(1)
 
         masks = masks.astype(np.uint8) * 255
-        sam_scores = np.asarray(sam_scores, dtype=np.float32).reshape(-1) if sam_scores is not None else np.ones(len(masks), dtype=np.float32)
+        sam_scores = (
+            np.asarray(sam_scores, dtype=np.float32).reshape(-1)
+            if sam_scores is not None
+            else np.ones(len(masks), dtype=np.float32)
+        )
 
         output = []
         for idx, det in enumerate(converted):
@@ -526,7 +585,8 @@ Output schema:
                 {
                     "name": det["name"],
                     "bbox": det["bbox_px"],
-                    "score": max(0.0, min(1.0, qwen_score)) * max(0.0, min(1.0, sam_score)),
+                    "score": max(0.0, min(1.0, qwen_score))
+                    * max(0.0, min(1.0, sam_score)),
                     "mask": masks[idx],
                     "raw": det.get("raw", det),
                 }

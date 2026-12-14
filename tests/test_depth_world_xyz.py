@@ -242,9 +242,7 @@ def test_a_depth_camera_now_produces_a_grasp_affordance():
     depth, mask = box_on_a_table()
     camera = table_camera(depth)
 
-    stats = camera.sim_world_robot_stats(
-        [80.0, 60.0], mask=mask, affordance_mask=mask
-    )
+    stats = camera.sim_world_robot_stats([80.0, 60.0], mask=mask, affordance_mask=mask)
 
     affordance = stats["grasp_affordance"]
     assert "selected" in affordance or "affordance_reliable" in affordance
@@ -260,9 +258,7 @@ def test_without_the_gripper_geometry_there_is_no_affordance():
     camera.robot_info = dict(camera.robot_info)
     camera.robot_info.pop("grasp_affordance_geometry")
 
-    stats = camera.sim_world_robot_stats(
-        [80.0, 60.0], mask=mask, affordance_mask=mask
-    )
+    stats = camera.sim_world_robot_stats([80.0, 60.0], mask=mask, affordance_mask=mask)
 
     assert "grasp_affordance" not in stats
 

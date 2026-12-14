@@ -137,7 +137,10 @@ def test_robot_profile_is_identified_from_the_prompt(rearrange_scene):
     assert rearrange_scene.robot_info["description"] == ROBOT_INFO["description"]
     # The full profile is recovered, not just its name: the resolver reads
     # workspace bounds from it to place 'free workspace position'.
-    assert rearrange_scene.robot_info["workspace_bounds_m"] == ROBOT_INFO["workspace_bounds_m"]
+    assert (
+        rearrange_scene.robot_info["workspace_bounds_m"]
+        == ROBOT_INFO["workspace_bounds_m"]
+    )
 
 
 def test_unknown_robot_description_is_rejected(rearrange_entities):
@@ -189,8 +192,12 @@ def test_visual_class_vlm_label_and_image_hint_come_back(rearrange_scene):
 
 def test_scene_relations_come_back(rearrange_scene):
     by_name = {obj.name: obj for obj in rearrange_scene.objects}
-    assert {"type": "supported_by", "target": "blue_pad_2"} in by_name["red_cube_2"].relations
-    assert {"type": "supports", "target": "red_cube_2"} in by_name["blue_pad_2"].relations
+    assert {"type": "supported_by", "target": "blue_pad_2"} in by_name[
+        "red_cube_2"
+    ].relations
+    assert {"type": "supports", "target": "red_cube_2"} in by_name[
+        "blue_pad_2"
+    ].relations
     assert {"type": "free"} in by_name["blue_pad_1"].relations
     # "<name> not supported_by any visible support" is derived by the prompt
     # generator from an absence, so it must not become a relation.
@@ -247,9 +254,7 @@ def test_destination_subregions_are_recovered():
     assert gauge.subregion_labels == ["left slot", "middle slot", "right slot"]
 
     entity = next(e for e in scene.build_entities() if e.name == "battery_slot_gauge")
-    labels = [
-        item["label"] for item in entity.debug_metadata["destination_subregions"]
-    ]
+    labels = [item["label"] for item in entity.debug_metadata["destination_subregions"]]
     assert labels == ["left slot", "middle slot", "right slot"]
     assert all(
         len(item["robot_xyz"]) == 3
@@ -262,7 +267,9 @@ def test_destination_subregions_are_recovered():
 # --------------------------------------------------------------------------
 
 
-def test_rebuilt_entities_regenerate_the_same_environment_description(rearrange_entities):
+def test_rebuilt_entities_regenerate_the_same_environment_description(
+    rearrange_entities,
+):
     prompt = build_prompt(rearrange_entities)
     rebuilt = parse_prompt_scene(prompt).build_entities()
     assert environment_section(build_prompt(rebuilt)) == environment_section(prompt)
@@ -297,14 +304,23 @@ def test_layout_preserves_the_declared_left_to_right_order(rearrange_scene):
 def test_layout_orders_by_image_position_when_no_x_order_line_exists():
     # A class with a single member prints no x-order line, so the hint decides.
     entities = [
-        make_entity("right cover", base_name="cover", image_position="right", pixel_x=400.0),
-        make_entity("left cover", base_name="cover", image_position="left", pixel_x=100.0),
-        make_entity("middle cover", base_name="cover", image_position="middle", pixel_x=250.0),
+        make_entity(
+            "right cover", base_name="cover", image_position="right", pixel_x=400.0
+        ),
+        make_entity(
+            "left cover", base_name="cover", image_position="left", pixel_x=100.0
+        ),
+        make_entity(
+            "middle cover", base_name="cover", image_position="middle", pixel_x=250.0
+        ),
     ]
     scene = parse_prompt_scene(build_prompt(entities))
     scene.order_by_category.clear()  # force the image_position fallback
     built = {e.name: e for e in scene.build_entities()}
-    xs = [built[name].robot_frame_pos[0] for name in ("left cover", "middle cover", "right cover")]
+    xs = [
+        built[name].robot_frame_pos[0]
+        for name in ("left cover", "middle cover", "right cover")
+    ]
     assert xs == sorted(xs)
 
 

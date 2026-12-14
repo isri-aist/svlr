@@ -143,7 +143,9 @@ def test_a_release_above_the_reachable_range_is_rejected(robot):
     )
 
     assert error is not None
-    assert error.startswith("place release Z 0.9450m for 'shelf' is outside PANDA range")
+    assert error.startswith(
+        "place release Z 0.9450m for 'shelf' is outside PANDA range"
+    )
 
 
 def test_a_release_below_the_reachable_range_is_rejected(robot):

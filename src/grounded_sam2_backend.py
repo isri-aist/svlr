@@ -26,6 +26,7 @@ import torch
 from PIL import Image
 from torchvision.ops import box_convert
 
+
 class GroundedSAM2Backend:
     """Text-prompted detection with GroundingDINO followed by SAM2 masks.
 
@@ -87,7 +88,9 @@ class GroundedSAM2Backend:
     # (see the sam-2/groundingdino pypi-dependencies). Used when no explicit
     # path is configured, so ``--simulation`` finds the same weights RMBench
     # runs against without any environment setup.
-    BUNDLED_REPO_PATH = Path(__file__).resolve().parents[1] / "third_party" / "Grounded-SAM-2"
+    BUNDLED_REPO_PATH = (
+        Path(__file__).resolve().parents[1] / "third_party" / "Grounded-SAM-2"
+    )
 
     @classmethod
     def _choose_repo_path(cls, repo_path: str | None) -> str | None:
@@ -147,7 +150,11 @@ class GroundedSAM2Backend:
         try:
             from sam2.build_sam import build_sam2
             from sam2.sam2_image_predictor import SAM2ImagePredictor
-            from grounding_dino.groundingdino.util.inference import load_image, load_model, predict
+            from grounding_dino.groundingdino.util.inference import (
+                load_image,
+                load_model,
+                predict,
+            )
         except Exception as exc:  # pragma: no cover - depends on external repo
             raise ImportError(
                 "Could not import Grounded-SAM-2/SAM2/GroundingDINO. "
@@ -191,19 +198,29 @@ class GroundedSAM2Backend:
         image_pil.convert("RGB").save(tmp.name)
         return tmp.name
 
-    def predict(self, image_pil: Image.Image | list[Image.Image], prompt: str | list[str]) -> dict[str, Any] | list[dict[str, Any]]:
+    def predict(
+        self, image_pil: Image.Image | list[Image.Image], prompt: str | list[str]
+    ) -> dict[str, Any] | list[dict[str, Any]]:
         """Run Grounded-SAM-2.
 
         Supports both the native single-image call and the LangSAM-style
         ``predict([image], [prompt])`` call used by the existing SVLR code.
         """
         if isinstance(image_pil, (list, tuple)):
-            prompts = list(prompt) if isinstance(prompt, (list, tuple)) else [prompt] * len(image_pil)
+            prompts = (
+                list(prompt)
+                if isinstance(prompt, (list, tuple))
+                else [prompt] * len(image_pil)
+            )
             return [self.predict(img, pr) for img, pr in zip(image_pil, prompts)]
 
         text = self._normalize_prompt(str(prompt))
         if not text:
-            return {"masks": [], "scores": np.asarray([], dtype=np.float32), "boxes": []}
+            return {
+                "masks": [],
+                "scores": np.asarray([], dtype=np.float32),
+                "boxes": [],
+            }
 
         image_path = self._save_temp_image(image_pil)
         try:

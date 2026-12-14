@@ -28,7 +28,9 @@ def create_app(backend: SAM3Backend) -> FastAPI:
 
     @app.post("/predict_text")
     def predict_text(payload: PredictTextPayload) -> dict[str, Any]:
-        image = Image.open(backend._bytes_from_b64(payload.image_png_b64)).convert("RGB")
+        image = Image.open(backend._bytes_from_b64(payload.image_png_b64)).convert(
+            "RGB"
+        )
         backend.score_threshold = float(payload.score_threshold)
         backend.max_detections = int(payload.max_detections)
         result = backend._predict_local(image, payload.prompt)
@@ -41,7 +43,9 @@ def create_app(backend: SAM3Backend) -> FastAPI:
 
     @app.post("/segment_boxes")
     def segment_boxes(payload: SegmentBoxesPayload) -> dict[str, Any]:
-        image = Image.open(backend._bytes_from_b64(payload.image_png_b64)).convert("RGB")
+        image = Image.open(backend._bytes_from_b64(payload.image_png_b64)).convert(
+            "RGB"
+        )
         masks = backend._segment_boxes_local(image, payload.boxes)
         return {"masks_npy_b64": [backend._npy_to_b64(mask) for mask in masks]}
 
@@ -53,7 +57,9 @@ def create_app(backend: SAM3Backend) -> FastAPI:
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Run the optional SAM3 worker for SVLR")
+    parser = argparse.ArgumentParser(
+        description="Run the optional SAM3 worker for SVLR"
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7868)
     parser.add_argument("--repo-path", default="")

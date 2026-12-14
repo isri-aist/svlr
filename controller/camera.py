@@ -274,8 +274,12 @@ class IntelRealSenseFrameSource:
         self.config = rs.config()
         if self.serial:
             self.config.enable_device(self.serial)
-        self.config.enable_stream(rs.stream.color, self.width, self.height, rs.format.bgr8, self.fps)
-        self.config.enable_stream(rs.stream.depth, self.width, self.height, rs.format.z16, self.fps)
+        self.config.enable_stream(
+            rs.stream.color, self.width, self.height, rs.format.bgr8, self.fps
+        )
+        self.config.enable_stream(
+            rs.stream.depth, self.width, self.height, rs.format.z16, self.fps
+        )
 
         self.profile = self.pipeline.start(self.config)
         self.align = rs.align(rs.stream.color)
@@ -291,7 +295,9 @@ class IntelRealSenseFrameSource:
         self.depth_frame = None
         self.depth_image_m = None
 
-        print(f"Using Intel RealSense camera: {self.device_name} | serial={self.device_serial}")
+        print(
+            f"Using Intel RealSense camera: {self.device_name} | serial={self.device_serial}"
+        )
 
     def read(self) -> CameraFrame:
         frames = self.pipeline.wait_for_frames()
@@ -304,7 +310,9 @@ class IntelRealSenseFrameSource:
 
         color_bgr = np.asanyarray(color_frame.get_data())
         self.depth_frame = depth_frame
-        self.depth_image_m = np.asanyarray(depth_frame.get_data()).astype(np.float32) * self.depth_scale
+        self.depth_image_m = (
+            np.asanyarray(depth_frame.get_data()).astype(np.float32) * self.depth_scale
+        )
         return CameraFrame(
             color_bgr=color_bgr,
             depth_image_m=self.depth_image_m,
@@ -389,7 +397,9 @@ class RemoteRGBDFrameSource:
         if depth.ndim == 3 and depth.shape[-1] == 1:
             depth = depth[:, :, 0]
         if depth.ndim != 2:
-            raise RuntimeError(f"Remote RGB-D depth array must be HxW, got shape {depth.shape}")
+            raise RuntimeError(
+                f"Remote RGB-D depth array must be HxW, got shape {depth.shape}"
+            )
         valid = depth[np.isfinite(depth) & (depth > 0)]
         # Be tolerant of servers that still send millimeters.
         if valid.size and float(np.nanmedian(valid)) > 10.0:
@@ -401,7 +411,9 @@ class RemoteRGBDFrameSource:
             return None
         world = self._decode_npy_array(value, expected_ndim=3)
         if world.shape[-1] != 3:
-            raise RuntimeError(f"Remote world XYZ array must be HxWx3, got shape {world.shape}")
+            raise RuntimeError(
+                f"Remote world XYZ array must be HxWx3, got shape {world.shape}"
+            )
         return world.astype(np.float32, copy=False)
 
     def _make_intrinsics(self, data: dict, image_shape) -> SimpleIntrinsics:
@@ -420,16 +432,23 @@ class RemoteRGBDFrameSource:
 
     def read(self) -> CameraFrame:
         now = time.time()
-        if self._last_frame is not None and now - self._last_http_read_time < self.min_interval_s:
+        if (
+            self._last_frame is not None
+            and now - self._last_http_read_time < self.min_interval_s
+        ):
             return self._last_frame
 
         try:
-            response = self.session.get(f"{self.base_url}{self.endpoint}", timeout=self.timeout)
+            response = self.session.get(
+                f"{self.base_url}{self.endpoint}", timeout=self.timeout
+            )
             response.raise_for_status()
             data = response.json()
 
             if data.get("ok") is False:
-                raise RuntimeError(str(data.get("detail") or "remote RGB-D server returned ok=false"))
+                raise RuntimeError(
+                    str(data.get("detail") or "remote RGB-D server returned ok=false")
+                )
 
             jpg_b64 = data.get("color_bgr_jpeg_b64") or data.get("rgb_jpeg_b64")
             if not jpg_b64:
@@ -441,8 +460,12 @@ class RemoteRGBDFrameSource:
                 label="VLM RGB",
             )
 
-            depth_image_m, depth_frame = self._decode_depth_npy(data.get("depth_npy_b64"))
-            world_xyz_image_m = self._decode_world_xyz_npy(data.get("world_xyz_npy_b64"))
+            depth_image_m, depth_frame = self._decode_depth_npy(
+                data.get("depth_npy_b64")
+            )
+            world_xyz_image_m = self._decode_world_xyz_npy(
+                data.get("world_xyz_npy_b64")
+            )
             frame = CameraFrame(
                 color_bgr=color_bgr,
                 depth_image_m=depth_image_m,

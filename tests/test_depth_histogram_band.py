@@ -27,7 +27,16 @@ import numpy as np
 import pytest
 
 import tests.synthetic_scene as scene_module
-from tests.synthetic_scene import CX, CY, FX, FY, box, depth_image, project_to_pixel, render
+from tests.synthetic_scene import (
+    CX,
+    CY,
+    FX,
+    FY,
+    box,
+    depth_image,
+    project_to_pixel,
+    render,
+)
 from tools.robot_tool import RobotCamera
 
 # Nearly straight down, like a wrist camera over a table. This is the geometry
@@ -97,8 +106,12 @@ def test_the_band_lands_on_the_face_under_the_detection_box(camera_at):
 
     assert band is not None
     assert band["band_z_m"] == pytest.approx(0.08, abs=2e-3)
-    assert band["center_world_xy_m"][0] == pytest.approx(0.05, abs=MAX_RESIDUAL_MM / 1000)
-    assert band["center_world_xy_m"][1] == pytest.approx(0.05, abs=MAX_RESIDUAL_MM / 1000)
+    assert band["center_world_xy_m"][0] == pytest.approx(
+        0.05, abs=MAX_RESIDUAL_MM / 1000
+    )
+    assert band["center_world_xy_m"][1] == pytest.approx(
+        0.05, abs=MAX_RESIDUAL_MM / 1000
+    )
     # A 5 mm bin over an 8 cm object keeps one face, not the silhouette: the
     # tail below is the sliver of near wall whose depth overlaps the lid.
     selected = world[band["pixel_mask"]][:, 2]
