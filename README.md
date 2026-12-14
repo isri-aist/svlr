@@ -43,6 +43,7 @@ pip install -r requirements.txt
   ```bash
   ollama run llava-phi3
   ```
+- On first run, SVLR downloads the sentence-similarity model ([all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2), about 90 MB) from Hugging Face and caches it in `~/.cache/huggingface` (or `$HF_HOME`). Later runs read the cache; set `HF_HUB_OFFLINE=1` to skip the Hub check when offline. If the download fails, SVLR prints a warning and falls back to plain text matching.
 
 
 ## Getting Started
@@ -376,7 +377,6 @@ High-level overview of repository/project file-tree:
 
 + `actions/` - JSON files describing the robots and their associated actions programs files.
 + `pictures/` - camera images, generated plot and segmentation predictions.
-+ `similarity_model/` - all-MiniLM-L6-v2 files for sentence similarity.
 + `src/` - main source code for the SVLR framework.
 + `tools/` - tools for the SVLR framework.
 + `calibration.yaml` - camera calibration matrix.
@@ -459,7 +459,7 @@ We recommend you to explore the UR10 files to understand this process.
 By default, the SVLR framework uses the following models from HuggingFace:
 - VLM: llava-phi3
 - LLM: microsoft/Phi-3-mini-4k-instruct
-- Sentence Similarity: all-MiniLM-L6-v2
+- Sentence Similarity: [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
 - Zero-Shot Image Segmentation: CIDAS/clipseg-rd64-refined
 
 <!-- ### Add a new VLM
@@ -480,7 +480,7 @@ If you want to add other LLM providers such as Ollama, you will need to modify t
 By default, the LLM from HuggingFace are run with a 4bit quantization, if you want to use the full precision, you will need to modify the src/llm.py file.
 
 ### Add a new Sentence Similarity model
-In src/action.py, you will need to replace the model_path variable by the name of the new model.
+In src/action.py, replace `SIMILARITY_MODEL_ID` with the Hugging Face id of the new model.
 
 ### Add a new Zero-Shot Image Segmentation model
 In src/perception.py, you will need to replace the seg_model_name variable by the name of the new model.

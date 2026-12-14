@@ -5,7 +5,7 @@ repos:
     -   id: check-json
     -   id: pretty-format-json
         args: [--autofix, --indent, '2', --no-sort-keys]
-        # Skip the evaluation results and the vendored similarity model.
+        # Skip the evaluation results.
         files: ^(actions/|tests/|llm_prompt\.json$)
     -   id: end-of-file-fixer
     -   id: trailing-whitespace

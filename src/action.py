@@ -22,7 +22,6 @@ else:
 from difflib import SequenceMatcher
 import json
 import re
-import os
 import statistics
 import math
 import numpy as np
@@ -31,6 +30,9 @@ from typing import List, Optional
 
 from src.grasp_check import EMPTY, read_grasp, width_text
 from src.world_memory import WorldMemory
+
+# Hugging Face id of the sentence-similarity model matching LLM output to actions.
+SIMILARITY_MODEL_ID = "sentence-transformers/all-MiniLM-L6-v2"
 
 # Directions of an offset, as seen in the home view.
 OFFSET_DIRECTIONS = ("left", "right", "forward", "back")
@@ -113,12 +115,9 @@ class ActionManager:
 
         if SentenceTransformer is not None:
             try:
-                model_path = os.path.join(
-                    os.path.dirname(os.path.dirname(__file__)),
-                    "similarity_model",
-                    "all-MiniLM-L6-v2",
-                )
-                self.similarity_model = SentenceTransformer(model_path)
+                # Downloaded from Hugging Face on first use, then read from the
+                # local cache (~/.cache/huggingface, or $HF_HOME).
+                self.similarity_model = SentenceTransformer(SIMILARITY_MODEL_ID)
                 self.robot_actions_embedding = self.similarity_model.encode(
                     self.robot_actions_name, convert_to_tensor=True
                 ).cpu()
