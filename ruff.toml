@@ -1,0 +1,12 @@
+target-version = "py310"  # pixi.toml: python >=3.10
+
+# Submodules are formatted upstream.
+extend-exclude = [
+  "benchmark/RMBENCH",
+  "third_party",
+  "webserver/pixi_panda_ros2",
+  "webserver/pixi_ur_rtde",
+]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
