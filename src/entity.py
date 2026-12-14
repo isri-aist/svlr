@@ -3,7 +3,6 @@ import re
 
 from tools.robot_tool import RobotCamera
 
-
 ObservedAttributeValue = int | float | str | bool
 
 

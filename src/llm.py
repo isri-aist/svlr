@@ -1,12 +1,13 @@
-from tools.read_json import read_llm_prompt_json
-import time
-import requests
 import json
-
 import os
+import time
+
+import requests
 from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import PromptTemplate, ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
+
+from tools.read_json import read_llm_prompt_json
 
 
 class LLM:
@@ -34,7 +35,7 @@ class LLM:
                     os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
                 )
                 self.openai_key = os.getenv("OPENAI_API_KEY")
-            except:
+            except Exception:
                 print(
                     "OpenAI API key not found. Please set the OPENAI_API_KEY environment variable in the .env file."
                 )
@@ -136,7 +137,7 @@ class LLM:
                     model_name=self.model_name,
                     temperature=self.temperature,
                 )
-                if not "{content}" in self.prompt_system:
+                if "{content}" not in self.prompt_system:
                     self.prompt_system += "\n{content}"
                 self.prompt_template = PromptTemplate.from_template(self.prompt_system)
 
@@ -146,19 +147,19 @@ class LLM:
                     [("system", self.prompt_system), ("user", "{content}")]
                 )
             else:
-                if not "{content}" in self.prompt_system:
+                if "{content}" not in self.prompt_system:
                     self.prompt_system += "\n{content}"
                 self.prompt_template = PromptTemplate.from_template(self.prompt_system)
 
         elif self.provider == "HuggingFace":
             import torch
+            from langchain_huggingface import HuggingFacePipeline
             from transformers import (
                 AutoModelForCausalLM,
                 AutoTokenizer,
-                pipeline,
                 BitsAndBytesConfig,
+                pipeline,
             )
-            from langchain_huggingface import HuggingFacePipeline
 
             # Set the seed for reproducibility
             torch.random.manual_seed(0)
@@ -186,7 +187,7 @@ class LLM:
             )
             self.model = HuggingFacePipeline(pipeline=pipe)
 
-            if not "{content}" in self.prompt_system:
+            if "{content}" not in self.prompt_system:
                 self.prompt_system += "\n{content}"
             self.prompt_template = PromptTemplate.from_template(self.prompt_system)
 

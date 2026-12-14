@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 
 @dataclass
@@ -12,7 +12,7 @@ class RetryResult:
     executable: bool
 
 
-def _problem(output: str, action_manager) -> Optional[str]:
+def _problem(output: str, action_manager) -> str | None:
     """Describe what is wrong with the LLM output, or None when it is usable."""
     json_problem = action_manager.invalid_action_json(output)
     if json_problem:

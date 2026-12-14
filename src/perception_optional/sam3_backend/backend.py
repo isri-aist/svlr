@@ -92,8 +92,8 @@ class SAM3Backend:
         if self._processor is not None:
             return self._processor
         try:
-            from sam3.model_builder import build_sam3_image_model
             from sam3.model.sam3_image_processor import Sam3Processor
+            from sam3.model_builder import build_sam3_image_model
         except Exception as exc:
             raise ImportError(
                 "SAM3 is not importable in this environment. Use the HTTP worker "

@@ -323,7 +323,9 @@ def create_app(service: NoopRobotService) -> FastAPI:
         try:
             return JSONResponse(service.camera_rgbd())
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"{type(exc).__name__}: {exc}")
+            raise HTTPException(
+                status_code=503, detail=f"{type(exc).__name__}: {exc}"
+            ) from exc
 
     @app.get("/instruction")
     async def instruction():

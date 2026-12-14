@@ -43,9 +43,9 @@ import math
 import threading
 import time
 from typing import Any
-import scipy
 
 import cv2 as cv
+import scipy
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -572,13 +572,10 @@ class RealRobotBackend(RobotBackend):
         from lerobot.processor import RobotProcessorPipeline
         from lerobot.processor.converters import (
             robot_action_observation_to_transition,
-            robot_action_to_transition,
             transition_to_robot_action,
         )
-        from lerobot.robots.so_follower import SO100Follower, SO100FollowerConfig
         from lerobot.robots.so_follower.robot_kinematic_processor import (
             EEBoundsAndSafety,
-            ForwardKinematicsJointsToEE,
             InverseKinematicsEEToJoints,
         )
 
@@ -870,7 +867,9 @@ def create_app(
         try:
             return JSONResponse(await asyncio.to_thread(camera_source.read_payload))
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"{type(exc).__name__}: {exc}")
+            raise HTTPException(
+                status_code=503, detail=f"{type(exc).__name__}: {exc}"
+            ) from exc
 
     # ------------------------------------------------------------------ #
     # POST /send_action

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import itertools
-from typing import Iterable
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -13,7 +13,6 @@ from src.perception_geometry import (
     normalize_visual_text,
 )
 from src.perception_types import AssignedDetection, DetectionCandidate, VisualReference
-
 
 SPATIAL_HINTS = {
     "left",

@@ -307,7 +307,8 @@ def _values_match(
         if not isinstance(actual, list) or len(actual) != len(expected):
             return False
         return all(
-            _values_match(a, e, vocabulary, key) for a, e in zip(actual, expected)
+            _values_match(a, e, vocabulary, key)
+            for a, e in zip(actual, expected, strict=False)
         )
     if isinstance(expected, dict):
         if not isinstance(actual, dict) or set(actual) != set(expected):

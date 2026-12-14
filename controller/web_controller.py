@@ -1,7 +1,6 @@
 import requests
 
 from controller.action_transport import ActionSendGate, normalize_action_payload
-
 from controller.camera import (
     CameraFrame,
     RemoteRGBDFrameSource,

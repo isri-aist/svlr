@@ -2,11 +2,10 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, List, Optional
 
 import requests
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RMBENCH_OBJECTS_FILE = REPO_ROOT / "config" / "rmbench_vlm_objects.txt"
@@ -53,9 +52,9 @@ class VLM:
         self,
         vlm_name: str,
         image=None,
-        candidate_objects: Optional[Iterable[str]] = None,
+        candidate_objects: Iterable[str] | None = None,
         candidate_guidance: str = "",
-        known_object_names: Optional[Iterable[str]] = None,
+        known_object_names: Iterable[str] | None = None,
     ):
 
         self.name = vlm_name
@@ -73,7 +72,7 @@ class VLM:
         self.last_inference_seconds = 0.0
 
     @staticmethod
-    def _normalize_candidates(candidate_objects: Optional[Iterable[str]]) -> List[str]:
+    def _normalize_candidates(candidate_objects: Iterable[str] | None) -> list[str]:
         if not candidate_objects:
             return []
 
@@ -88,7 +87,7 @@ class VLM:
         return candidates
 
     @classmethod
-    def candidates_from_preset(cls, preset: str) -> List[str]:
+    def candidates_from_preset(cls, preset: str) -> list[str]:
         normalized = str(preset or "").strip().lower()
         if normalized in {"", "none", "off", "false"}:
             return []
@@ -108,7 +107,7 @@ class VLM:
         return RMBENCH_GUIDANCE_FILE.read_text(encoding="utf-8").strip()
 
     @staticmethod
-    def candidates_from_file(path: str) -> List[str]:
+    def candidates_from_file(path: str) -> list[str]:
         candidate_path = Path(path).expanduser()
         if not candidate_path.exists():
             raise FileNotFoundError(
@@ -141,7 +140,7 @@ class VLM:
         return candidates
 
     @staticmethod
-    def candidates_from_csv(text: str) -> List[str]:
+    def candidates_from_csv(text: str) -> list[str]:
         if not text:
             return []
         # Accept comma-separated values and newline-separated values.
@@ -150,9 +149,9 @@ class VLM:
 
     @staticmethod
     def _build_prompt(
-        candidate_objects: List[str],
+        candidate_objects: list[str],
         candidate_guidance: str = "",
-        known_object_names: Optional[Iterable[str]] = None,
+        known_object_names: Iterable[str] | None = None,
     ) -> str:
         allowed_labels = ", ".join(candidate_objects)
         allowed_line = (
@@ -248,7 +247,7 @@ class VLM:
         cleaned = " ".join(kept).strip()
         return cleaned or str(name or "").strip()
 
-    def _sanitize_parsed_items(self, items: Iterable[str]) -> List[str]:
+    def _sanitize_parsed_items(self, items: Iterable[str]) -> list[str]:
         cleaned = []
         for item in items:
             # Preserve observable ordering for instance association. The

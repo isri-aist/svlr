@@ -28,8 +28,8 @@ def get_camera_image(device="/dev/video2", width=1920, height=1080):
 
 def get_camera_image_ros(topic="/camera/image_raw"):
     import rospy
-    from sensor_msgs.msg import Image
     from cv_bridge import CvBridge
+    from sensor_msgs.msg import Image
 
     rospy.init_node("svlr_image_subsriber_node", anonymous=True)
 

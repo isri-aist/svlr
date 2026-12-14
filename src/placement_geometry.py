@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 
-
 MIN_OBJECT_HEIGHT_M = 0.002
 MAX_OBJECT_HEIGHT_M = 0.50
 

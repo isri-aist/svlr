@@ -3,8 +3,8 @@ from src.perception_optional.depth_scene.depth_mask_validator import (
     DepthMaskValidator,
 )
 from src.perception_optional.depth_scene.scene_graph import (
-    SceneGraphConfig,
     SceneGraphBuilder,
+    SceneGraphConfig,
 )
 
 __all__ = [

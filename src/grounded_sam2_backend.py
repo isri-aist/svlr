@@ -148,13 +148,13 @@ class GroundedSAM2Backend:
 
     def _load_models(self) -> None:
         try:
-            from sam2.build_sam import build_sam2
-            from sam2.sam2_image_predictor import SAM2ImagePredictor
             from grounding_dino.groundingdino.util.inference import (
                 load_image,
                 load_model,
                 predict,
             )
+            from sam2.build_sam import build_sam2
+            from sam2.sam2_image_predictor import SAM2ImagePredictor
         except Exception as exc:  # pragma: no cover - depends on external repo
             raise ImportError(
                 "Could not import Grounded-SAM-2/SAM2/GroundingDINO. "
@@ -212,7 +212,10 @@ class GroundedSAM2Backend:
                 if isinstance(prompt, (list, tuple))
                 else [prompt] * len(image_pil)
             )
-            return [self.predict(img, pr) for img, pr in zip(image_pil, prompts)]
+            return [
+                self.predict(img, pr)
+                for img, pr in zip(image_pil, prompts, strict=False)
+            ]
 
         text = self._normalize_prompt(str(prompt))
         if not text:

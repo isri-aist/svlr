@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 import json
+import os
 
 
 def read_robot_json(robot_name: str) -> dict:
@@ -10,14 +10,14 @@ def read_robot_json(robot_name: str) -> dict:
         "actions",
         f"{robot_name}_action.json",
     )
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         robot_info = json.load(f)
     return robot_info
 
 
 def read_llm_prompt_json(llm_name: str) -> str:
     path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "llm_prompt.json")
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         prompt_json = json.load(f)
     try:
         llm_prompt = prompt_json[llm_name]
@@ -36,7 +36,7 @@ def read_action_prompt(action_name: str) -> str | None:
         f"{action_name}.md",
     )
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return f.read().strip()
     except FileNotFoundError:
         return None

@@ -77,7 +77,7 @@ def intrinsics_from_calibration(width, height, calibration_path: str):
     when no usable calibration exists.
     """
     try:
-        with open(calibration_path, "r") as handle:
+        with open(calibration_path) as handle:
             data = yaml.safe_load(handle) or {}
         matrix = np.array(data["camera_matrix"]["data"], dtype=float).reshape(3, 3)
         calib_w = float(data.get("image_width") or 0.0)

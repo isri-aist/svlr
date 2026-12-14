@@ -39,7 +39,6 @@ from scripts.prompt_scene import (
 from src.action import ActionManager
 from src.world_memory import WorldMemory
 
-
 # Robot commands are compared at micrometre resolution: both replays run the
 # same code on the same scene, so this only guards against float noise.
 COMMAND_PRECISION = 6

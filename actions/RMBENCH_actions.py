@@ -1,5 +1,5 @@
-from tools.read_json import read_robot_json
 from actions.shared_geometry_actions import SharedGeometryActions
+from tools.read_json import read_robot_json
 
 
 class RMBENCHActions(SharedGeometryActions):

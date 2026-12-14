@@ -431,7 +431,7 @@ def _robot_profiles() -> dict[str, tuple[str, dict]]:
     profiles: dict[str, tuple[str, dict]] = {}
     for path in sorted(glob.glob(os.path.join(ACTIONS_DIR, "*_action.json"))):
         try:
-            with open(path, "r", encoding="utf-8") as handle:
+            with open(path, encoding="utf-8") as handle:
                 robot_info = json.load(handle)
         except (OSError, json.JSONDecodeError):
             continue

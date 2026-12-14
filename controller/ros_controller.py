@@ -1,21 +1,17 @@
 import os
 
 import rclpy
+from cv_bridge import CvBridge
+from geometry_msgs.msg import Pose
 from rclpy.node import Node
 from rclpy.task import Future
-
-from std_msgs.msg import Bool
 from sensor_msgs.msg import Image
-
-from geometry_msgs.msg import Pose
-
-from cv_bridge import CvBridge
-
+from std_msgs.msg import Bool
 from svlr_msgs.msg import Action, Actions  # custom messages
 
-from tools.read_json import read_robot_json
 from controller.camera import CameraFrame, create_local_frame_source
 from controller.controller import RobotController
+from tools.read_json import read_robot_json
 
 
 class RosRobotController(Node, RobotController):

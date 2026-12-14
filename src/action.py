@@ -1,4 +1,5 @@
 import copy
+
 from actions.call_actions import call_robot_class
 from src.action_geometry import (
     entity_footprint_center_xy,
@@ -19,14 +20,13 @@ except Exception as exc:
 else:
     _SENTENCE_TRANSFORMERS_IMPORT_ERROR = None
 
-from difflib import SequenceMatcher
 import json
+import math
 import re
 import statistics
-import math
-import numpy as np
+from difflib import SequenceMatcher
 
-from typing import List, Optional
+import numpy as np
 
 from src.grasp_check import EMPTY, read_grasp, width_text
 from src.world_memory import WorldMemory
@@ -51,7 +51,7 @@ HOME_VIEW_POSITION_TOLERANCE_M = 0.01
 HOME_VIEW_ANGLE_TOLERANCE_RAD = 0.05
 
 
-def offset_problem(offset) -> Optional[str]:
+def offset_problem(offset) -> str | None:
     """Why an LLM ``offset`` value is malformed, or None when it is usable."""
     if not isinstance(offset, list) or not offset:
         return 'offset must be a non-empty list of {"direction", "distance_cm"} objects'
@@ -89,7 +89,7 @@ class ActionManager:
         self,
         robot_info: dict,
         perception: Perception,
-        world_memory: Optional[WorldMemory] = None,
+        world_memory: WorldMemory | None = None,
     ):
         self.robot_info = robot_info
         self.robot_actions = self.robot_info["actions"]
@@ -103,7 +103,7 @@ class ActionManager:
         # by the controller; without it, grasps are trusted, not verified.
         self.gripper_state_provider = None
         # Short messages for the operator (shown in the UI), e.g. a failed grasp.
-        self.notifications: List[str] = []
+        self.notifications: list[str] = []
 
         # Initialize the similarity model when sentence-transformers is compatible.
         # Grounded-SAM-2/GroundingDINO currently requires an older transformers version,
@@ -158,7 +158,7 @@ class ActionManager:
         return True
 
     @staticmethod
-    def invalid_action_json(action_text: str) -> Optional[str]:
+    def invalid_action_json(action_text: str) -> str | None:
         """Why the LLM output is not a usable action list, or None if it is."""
         clean_text = re.sub(r"```(?:json)?", "", action_text or "").strip()
         try:
@@ -198,7 +198,7 @@ class ActionManager:
     def run(
         self,
         action_text: str,
-        environment_description_list: List[Entity],
+        environment_description_list: list[Entity],
         clear_notifications: bool = True,
     ):
         action_list = []
@@ -369,7 +369,7 @@ class ActionManager:
                 params[0].orientation_manipulation_relevant = True
 
     def _validate_executable_plan(
-        self, action_list: list[dict], scene: Optional[List[Entity]] = None
+        self, action_list: list[dict], scene: list[Entity] | None = None
     ) -> list[str]:
         """Why the plan cannot run, one message per problem; empty when it can.
 
@@ -994,7 +994,7 @@ class ActionManager:
 
     def _planning_entities_from_environment(
         self,
-        environment_description_list: List[Entity],
+        environment_description_list: list[Entity],
     ) -> dict[str, Entity]:
         planning_entities = {}
         for entity in environment_description_list or []:
@@ -1164,7 +1164,7 @@ class ActionManager:
         ]
         planning_entities[pick_entity.name] = updated
 
-    def action_tracking(self, environment_description_list: List[Entity]):
+    def action_tracking(self, environment_description_list: list[Entity]):
         """Update current action_dict_list with the robot coordinates of the objects in the environment based on the latest perception results."""
 
         current_low_level_action = self.robot_action_class.current_low_level_action()
@@ -1205,8 +1205,8 @@ class ActionManager:
     def _match_entity_parameter(
         self,
         llm_parameter: str,
-        environment_description_list: List[Entity],
-    ) -> Optional[Entity]:
+        environment_description_list: list[Entity],
+    ) -> Entity | None:
         if not environment_description_list:
             return None
 
@@ -1367,8 +1367,8 @@ class ActionManager:
     def _match_visible_subregion_parameter(
         self,
         target_norm: str,
-        environment_description_list: List[Entity],
-    ) -> Optional[Entity]:
+        environment_description_list: list[Entity],
+    ) -> Entity | None:
         """Resolve an observed destination subregion without task knowledge."""
         for entity in environment_description_list or []:
             subregions = getattr(entity, "debug_metadata", {}).get(
@@ -1424,8 +1424,8 @@ class ActionManager:
     def _match_symbolic_position_parameter(
         self,
         target_norm: str,
-        environment_description_list: List[Entity],
-    ) -> Optional[Entity]:
+        environment_description_list: list[Entity],
+    ) -> Entity | None:
         for symbol in ("initial", "previous", "current", "final"):
             object_text = self._extract_symbolic_position_object(target_norm, symbol)
             if not object_text:
@@ -1496,8 +1496,8 @@ class ActionManager:
     def _match_group_center_parameter(
         self,
         target_norm: str,
-        environment_description_list: List[Entity],
-    ) -> Optional[Entity]:
+        environment_description_list: list[Entity],
+    ) -> Entity | None:
         """Resolve a requested group center from visible entity coordinates."""
         parsed = self._parse_group_center_text(target_norm)
         if parsed is None:
@@ -1554,8 +1554,8 @@ class ActionManager:
         self,
         group_text: str,
         requested_count: int,
-        environment_description_list: List[Entity],
-    ) -> Optional[List[Entity]]:
+        environment_description_list: list[Entity],
+    ) -> list[Entity] | None:
         """Reconcile user/VLM names for a counted same-color square group.
 
         Thin square supports can be called cubes, pads, or mats in natural
@@ -1619,8 +1619,8 @@ class ActionManager:
     def _match_free_workspace_parameter(
         self,
         target_norm: str,
-        environment_description_list: List[Entity],
-    ) -> Optional[Entity]:
+        environment_description_list: list[Entity],
+    ) -> Entity | None:
         if target_norm not in {
             "free workspace position",
             "free workspace location",
@@ -1730,8 +1730,8 @@ class ActionManager:
         return (x_min, x_max), (y_min, y_max)
 
     def _offset_target_problem(
-        self, target: Entity, held: Entity, scene: List[Entity]
-    ) -> Optional[str]:
+        self, target: Entity, held: Entity, scene: list[Entity]
+    ) -> str | None:
         """Why the stand-in ``target`` of an offset place is unsafe, or None."""
         x, y = (float(value) for value in target.robot_frame_pos[:2])
         workspace = self._workspace_bounds()
@@ -1757,8 +1757,8 @@ class ActionManager:
         return centre, extent
 
     def _offset_target_overlap_problem(
-        self, target: Entity, held: Entity, scene: List[Entity]
-    ) -> Optional[str]:
+        self, target: Entity, held: Entity, scene: list[Entity]
+    ) -> str | None:
         """Which object the held footprint at ``target`` comes too close to, if any.
 
         Footprint boxes are compared along the home-view directions; the held
@@ -1792,8 +1792,8 @@ class ActionManager:
         return None
 
     def _offset_target_depth_problem(
-        self, target: Entity, held: Entity, scene: List[Entity]
-    ) -> Optional[str]:
+        self, target: Entity, held: Entity, scene: list[Entity]
+    ) -> str | None:
         """Why the home-view depth says ``held`` would not stand on the table there.
 
         Every point of the held footprint at the target, on the table height the
@@ -1866,7 +1866,7 @@ class ActionManager:
         lower, upper = footprint_box
         return all(lower[i] <= float(point[i]) <= upper[i] for i in range(2))
 
-    def _home_view_problem(self, camera) -> Optional[str]:
+    def _home_view_problem(self, camera) -> str | None:
         """Why the camera image was not taken from the home view, or None.
 
         Perception runs at the home posture; the measured TCP pose (xyzw) must
@@ -1907,7 +1907,7 @@ class ActionManager:
 
     def _offset_anchor(
         self, entity: Entity | None, position: list[float] | None = None
-    ) -> Optional[list[float]]:
+    ) -> list[float] | None:
         """Centre xy of ``entity`` and z of the surface it rests on.
 
         ``position`` is where it stood, e.g. a remembered pre-pick position;
@@ -1929,7 +1929,7 @@ class ActionManager:
             z -= height
         return [x, y, z]
 
-    def _resolve_offset(self, offset) -> tuple[Optional[list], Optional[str]]:
+    def _resolve_offset(self, offset) -> tuple[list | None, str | None]:
         """``offset`` in home-view directions and centimetres, and why it cannot be.
 
         A ``"default"`` distance becomes ``default_offset_cm`` of the robot
@@ -1962,7 +1962,7 @@ class ActionManager:
 
     def _offset_target(
         self, held: Entity | None, anchor: list[float] | None, offset: list
-    ) -> Optional[Entity]:
+    ) -> Entity | None:
         """Stand-in place target at ``anchor`` + ``offset``, on the anchor's surface.
 
         Built like the free workspace position, so the place pipeline runs on it
@@ -2007,7 +2007,7 @@ class ActionManager:
     @staticmethod
     def _parse_group_center_text(
         target_norm: str,
-    ) -> Optional[tuple[str, Optional[int]]]:
+    ) -> tuple[str, int | None] | None:
         patterns = [
             r"^(?:center|centre|middle) of (?:the )?(?:(\d+) )?(.+)$",
             r"^(?:the )?(?:center|centre|middle) (?:of|between) (?:the )?(?:(\d+) )?(.+)$",
@@ -2028,7 +2028,9 @@ class ActionManager:
         return None
 
     def _entity_matches_group_text(self, entity: Entity, group_text: str) -> bool:
-        singular = lambda token: token[:-1] if token.endswith("s") else token
+        def singular(token: str) -> str:
+            return token[:-1] if token.endswith("s") else token
+
         stop_words = {"the", "a", "an", "of", "all"}
         wanted = {
             singular(token)
@@ -2076,8 +2078,8 @@ class ActionManager:
     def _find_entity_by_normalized_text(
         self,
         object_text: str,
-        environment_description_list: List[Entity],
-    ) -> Optional[Entity]:
+        environment_description_list: list[Entity],
+    ) -> Entity | None:
         object_norm = self._normalize_match_text(object_text)
         if not object_norm:
             return None

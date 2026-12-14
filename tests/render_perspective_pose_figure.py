@@ -133,7 +133,7 @@ def main(output: Path):
     figure, axes = plt.subplots(rows, columns, figsize=(4.4 * columns, 4.6 * rows))
 
     passed = True
-    for axis, (name, scene) in zip(axes.ravel(), SCENES.items()):
+    for axis, (name, scene) in zip(axes.ravel(), SCENES.items(), strict=False):
         passed &= panel(axis, name, scene)
     for axis in axes.ravel()[len(SCENES) :]:
         axis.axis("off")

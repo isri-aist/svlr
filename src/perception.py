@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
+import re
+from collections.abc import Iterable
 from contextlib import nullcontext
 from datetime import datetime, timezone
-import hashlib
 from io import BytesIO
-import json
 from pathlib import Path
-import re
-from typing import Iterable
 
 import cv2 as cv
 import numpy as np
@@ -18,8 +18,8 @@ from PIL import Image
 from src.entity import Entity
 from src.object_distance_estimator import ObjectDistanceEstimator
 from src.perception_assignment import (
-    CandidateAssigner,
     SUPPORT_CLASS_LABELS,
+    CandidateAssigner,
     VisualReferenceParser,
     candidate_overlaps_used,
     candidates_share_same_region,
@@ -46,13 +46,13 @@ from src.perception_geometry import (
     safe_instance_prefix,
     to_numpy_array,
 )
-from src.perception_types import AssignedDetection, DetectionCandidate, VisualReference
 from src.perception_optional.depth_scene import (
     DepthMaskValidationConfig,
     DepthMaskValidator,
     SceneGraphBuilder,
     SceneGraphConfig,
 )
+from src.perception_types import AssignedDetection, DetectionCandidate, VisualReference
 from src.vlm import COLORABLE_ALLOWED_LABELS, VLM
 from tools.robot_tool import RobotCamera
 
@@ -2081,7 +2081,7 @@ class Perception:
                     "right",
                 )
             )
-            for role, entity in zip(roles, positioned):
+            for role, entity in zip(roles, positioned, strict=False):
                 entity.image_position_hint = role
                 entity.debug_metadata["spatial_alias"] = f"{role} {display_label}"
 

@@ -1,6 +1,6 @@
-from tools.read_json import read_robot_json
-from src.entity import Entity
 from actions.robot_actions import RobotActions
+from src.entity import Entity
+from tools.read_json import read_robot_json
 
 
 class UR10Actions(RobotActions):

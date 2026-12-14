@@ -23,7 +23,7 @@ class GripperGeometry:
     tcp_to_fingertip_m: float
 
     @classmethod
-    def from_mapping(cls, values) -> "GripperGeometry | None":
+    def from_mapping(cls, values) -> GripperGeometry | None:
         if not isinstance(values, dict):
             return None
         try:

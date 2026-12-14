@@ -453,7 +453,7 @@ def main() -> int:
     print(f"Dead-code report: {markdown_path.relative_to(REPO_ROOT)}")
     print(f"Machine-readable: {json_path.relative_to(REPO_ROOT)}")
     if not args.no_html:
-        print(f"HTML report:      coverage_reports/html/index.html")
+        print("HTML report:      coverage_reports/html/index.html")
     return 0
 
 

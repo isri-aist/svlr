@@ -1,10 +1,9 @@
 import argparse
-from tools.pose_capture import PoseCaptureRecorder
-from tools.read_json import read_robot_json
-
-import yaml
-import numpy as np
 import os
+
+import numpy as np
+import yaml
+from scipy.spatial.transform import Rotation
 
 from src.grasp_affordance import (
     GripperGeometry,
@@ -12,8 +11,8 @@ from src.grasp_affordance import (
     horizontal_surface_components,
     horizontal_surface_mask,
 )
-
-from scipy.spatial.transform import Rotation
+from tools.pose_capture import PoseCaptureRecorder
+from tools.read_json import read_robot_json
 
 
 def _pose_to_matrix(pose_xyzw: list) -> np.ndarray:
@@ -105,7 +104,7 @@ class RobotCamera:
             )
             return
 
-        with open(yaml_path, "r") as f:
+        with open(yaml_path) as f:
             data = yaml.safe_load(f) or {}
 
         try:

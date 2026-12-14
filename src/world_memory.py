@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional
 
 from src.placement_geometry import entity_height_m
 
-Position = List[float]
+Position = list[float]
 
 
 @dataclass
@@ -20,21 +20,21 @@ class ObjectMemory:
 
     name: str
     visible: bool = False
-    initial_position_robot: Optional[Position] = None
-    initial_yaw_robot_rad: Optional[float] = None
-    initial_yaw_period_rad: Optional[float] = None
-    initial_object_height_m: Optional[float] = None
-    initial_support_surface_z_m: Optional[float] = None
-    previous_position_robot: Optional[Position] = None
-    previous_yaw_robot_rad: Optional[float] = None
-    previous_yaw_period_rad: Optional[float] = None
-    current_position_robot: Optional[Position] = None
-    current_yaw_robot_rad: Optional[float] = None
-    current_yaw_period_rad: Optional[float] = None
-    final_position_robot: Optional[Position] = None
-    final_yaw_robot_rad: Optional[float] = None
-    final_yaw_period_rad: Optional[float] = None
-    relations: List[Dict[str, str]] = field(default_factory=list)
+    initial_position_robot: Position | None = None
+    initial_yaw_robot_rad: float | None = None
+    initial_yaw_period_rad: float | None = None
+    initial_object_height_m: float | None = None
+    initial_support_surface_z_m: float | None = None
+    previous_position_robot: Position | None = None
+    previous_yaw_robot_rad: float | None = None
+    previous_yaw_period_rad: float | None = None
+    current_position_robot: Position | None = None
+    current_yaw_robot_rad: float | None = None
+    current_yaw_period_rad: float | None = None
+    final_position_robot: Position | None = None
+    final_yaw_robot_rad: float | None = None
+    final_yaw_period_rad: float | None = None
+    relations: list[dict[str, str]] = field(default_factory=list)
 
 
 class WorldMemory:
@@ -48,22 +48,22 @@ class WorldMemory:
     SCHEMA = "svlr_world_memory_v1"
 
     def __init__(self):
-        self.objects: Dict[str, ObjectMemory] = {}
-        self.last_successful_action: Optional[Dict[str, str]] = None
-        self.last_successful_pick_and_place: Optional[Dict[str, str]] = None
-        self.completed_action_history: List[Dict[str, str]] = []
-        self.completed_batch_history: List[Dict[str, object]] = []
-        self.rejected_plans: List[Dict[str, object]] = []
+        self.objects: dict[str, ObjectMemory] = {}
+        self.last_successful_action: dict[str, str] | None = None
+        self.last_successful_pick_and_place: dict[str, str] | None = None
+        self.completed_action_history: list[dict[str, str]] = []
+        self.completed_batch_history: list[dict[str, object]] = []
+        self.rejected_plans: list[dict[str, object]] = []
         # Object grasped by a pick_up and not released yet. ``held_entity`` is a
         # snapshot taken when the pick finished, with the grasp geometry that a
         # later ``place`` needs: the object is occluded by the gripper and no
         # longer where it was observed.
-        self.held_object: Optional[str] = None
-        self.held_entity: Optional[object] = None
+        self.held_object: str | None = None
+        self.held_entity: object | None = None
         # The object of the last completed offset place and the home-view
         # direction words of its displacement, e.g. {"object": "cup",
         # "directions": ["left"]}, for "a bit more". Never a distance.
-        self.last_offset: Optional[Dict[str, object]] = None
+        self.last_offset: dict[str, object] | None = None
 
     # ------------------------------------------------------------------
     # Observation updates
@@ -147,11 +147,11 @@ class WorldMemory:
         self,
         object_name: str,
         destination_name: str,
-        object_position_before_pick: Optional[Position] = None,
-        destination_position: Optional[Position] = None,
-        object_yaw_before_pick: Optional[float] = None,
-        destination_yaw: Optional[float] = None,
-        yaw_period_rad: Optional[float] = None,
+        object_position_before_pick: Position | None = None,
+        destination_position: Position | None = None,
+        object_yaw_before_pick: float | None = None,
+        destination_yaw: float | None = None,
+        yaw_period_rad: float | None = None,
     ):
         """Record a completed pick_and_place.
 
@@ -227,8 +227,8 @@ class WorldMemory:
     def apply_successful_pick_up(
         self,
         object_name: str,
-        object_position_before_pick: Optional[Position] = None,
-        held_entity: Optional[object] = None,
+        object_position_before_pick: Position | None = None,
+        held_entity: object | None = None,
     ):
         """Record that an object was grasped and remains held above the scene."""
         object_record = self.get_or_create(object_name)
@@ -254,9 +254,9 @@ class WorldMemory:
         self,
         object_name: str,
         destination_name: str,
-        destination_position: Optional[Position] = None,
+        destination_position: Position | None = None,
         destination_is_object: bool = True,
-        offset_directions: Optional[List[str]] = None,
+        offset_directions: list[str] | None = None,
     ):
         """Record that the held object was released on a destination.
 
@@ -305,7 +305,7 @@ class WorldMemory:
         self.held_object = None
         self.held_entity = None
 
-    def record_rejected_plan(self, actions: List[Dict[str, object]], errors: List[str]):
+    def record_rejected_plan(self, actions: list[dict[str, object]], errors: list[str]):
         """Retain compact generic feedback for a later LLM continuation."""
         compact_actions = []
         for item in actions or []:
@@ -325,11 +325,11 @@ class WorldMemory:
         if rejected not in self.rejected_plans:
             self._append_bounded(self.rejected_plans, rejected, limit=8)
 
-    def record_completed_batch(self, actions: List[Dict[str, object]]):
+    def record_completed_batch(self, actions: list[dict[str, object]]):
         """Group one acknowledged LLM batch for later iterative reasoning."""
         compact_actions = []
         for item in actions or []:
-            compact_action: Dict[str, str] = {"action": str(item.get("action", ""))}
+            compact_action: dict[str, str] = {"action": str(item.get("action", ""))}
             for key in ("object", "destination", "target"):
                 value = item.get(key)
                 if value is not None:
@@ -353,8 +353,8 @@ class WorldMemory:
         self,
         outcome: str,
         *,
-        cycle: Optional[int] = None,
-        observed_arrangement: Optional[Dict[str, str]] = None,
+        cycle: int | None = None,
+        observed_arrangement: dict[str, str] | None = None,
     ) -> bool:
         """Attach generic external feedback to the latest acknowledged batch."""
         if not self.completed_batch_history:
@@ -369,7 +369,7 @@ class WorldMemory:
         return True
 
     @staticmethod
-    def trial_arrangement_after(batch: Dict[str, object]) -> Dict[str, str]:
+    def trial_arrangement_after(batch: dict[str, object]) -> dict[str, str]:
         """Return the freshest observed arrangement, falling back to prediction."""
         observed = batch.get("observed_arrangement_after")
         if isinstance(observed, dict) and observed:
@@ -377,7 +377,7 @@ class WorldMemory:
         predicted = batch.get("arrangement_after")
         return predicted if isinstance(predicted, dict) else {}
 
-    def _current_symbolic_arrangement(self) -> Dict[str, str]:
+    def _current_symbolic_arrangement(self) -> dict[str, str]:
         """Describe current poses only in terms of camera-observed initial slots."""
         initial_slots = {
             name: record.initial_position_robot
@@ -395,7 +395,9 @@ class WorldMemory:
                     sum(
                         (float(a) - float(b)) ** 2
                         for a, b in zip(
-                            record.current_position_robot[:3], slot_position[:3]
+                            record.current_position_robot[:3],
+                            slot_position[:3],
+                            strict=False,
                         )
                     )
                     ** 0.5
@@ -414,7 +416,7 @@ class WorldMemory:
         return arrangement
 
     @staticmethod
-    def _append_bounded(items: List[dict], item: dict, limit: int):
+    def _append_bounded(items: list[dict], item: dict, limit: int):
         items.append(item)
         if len(items) > limit:
             del items[:-limit]
@@ -424,8 +426,8 @@ class WorldMemory:
     # ------------------------------------------------------------------
 
     def to_prompt_json(
-        self, environment_description_list: Optional[Iterable[object]] = None
-    ) -> Dict[str, object]:
+        self, environment_description_list: Iterable[object] | None = None
+    ) -> dict[str, object]:
         """Return compact abstract JSON for the LLM.
 
         Robot coordinates stay private to Python. The LLM sees names, visibility,
@@ -440,14 +442,14 @@ class WorldMemory:
             ]
         else:
             visible_objects = [
-                getattr(entity, "name")
+                entity.name
                 for entity in environment_description_list or []
                 if entity is not None
                 and getattr(entity, "name", None)
                 and getattr(entity, "found", True)
             ]
 
-        prompt_json: Dict[str, object] = {
+        prompt_json: dict[str, object] = {
             "schema": self.SCHEMA,
             "objects": [
                 self._record_to_prompt_object(self.objects[name])
@@ -470,7 +472,7 @@ class WorldMemory:
         return prompt_json
 
     def to_prompt(
-        self, environment_description_list: Optional[Iterable[object]] = None
+        self, environment_description_list: Iterable[object] | None = None
     ) -> str:
         prompt_json = self.to_prompt_json(environment_description_list)
         current_arrangement = prompt_json["current_arrangement"]
@@ -490,8 +492,8 @@ class WorldMemory:
             "```"
         )
 
-    def _record_to_prompt_object(self, record: ObjectMemory) -> Dict[str, object]:
-        prompt_object: Dict[str, object] = {
+    def _record_to_prompt_object(self, record: ObjectMemory) -> dict[str, object]:
+        prompt_object: dict[str, object] = {
             "name": record.name,
             "visible": record.visible,
             "positions": self._available_position_symbols(record),
@@ -501,7 +503,7 @@ class WorldMemory:
         return prompt_object
 
     @staticmethod
-    def _available_position_symbols(record: ObjectMemory) -> List[str]:
+    def _available_position_symbols(record: ObjectMemory) -> list[str]:
         positions = []
         if record.initial_position_robot is not None:
             positions.append("initial")
@@ -514,7 +516,7 @@ class WorldMemory:
         return positions
 
     @staticmethod
-    def _position_from_entity(entity: object) -> Optional[Position]:
+    def _position_from_entity(entity: object) -> Position | None:
         position = getattr(entity, "robot_frame_pos", None)
         if position is None:
             return None
@@ -524,7 +526,7 @@ class WorldMemory:
             return None
 
     @staticmethod
-    def _yaw_from_entity(entity: object) -> Optional[float]:
+    def _yaw_from_entity(entity: object) -> float | None:
         try:
             yaw_rad = float(getattr(entity, "orientation_yaw_rad", None))
         except (TypeError, ValueError):
@@ -532,7 +534,7 @@ class WorldMemory:
         return yaw_rad if math.isfinite(yaw_rad) else None
 
     @staticmethod
-    def _yaw_period_from_entity(entity: object) -> Optional[float]:
+    def _yaw_period_from_entity(entity: object) -> float | None:
         try:
             period_rad = float(getattr(entity, "orientation_period_rad", None))
         except (TypeError, ValueError):

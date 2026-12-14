@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import math
-from typing import TYPE_CHECKING
 import time
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from controller.camera import CameraFrame
 from src.grasp_check import EMPTY, evaluate_grasp, width_text
@@ -42,7 +42,7 @@ class RobotController(ABC):
     def get_last_frame(self, timeout_sec: float = 0.1) -> CameraFrame:
         pass
 
-    def close(self) -> None:
+    def close(self) -> None:  # noqa: B027 optional hook, no-op by default
         pass
 
     def get_episode_status(self):
@@ -73,7 +73,7 @@ class Controller:
 
     def __init__(
         self,
-        controller: "ControlLoop",
+        controller: ControlLoop,
         robot_controller: RobotController,
         batch_completion_callback=None,
     ):

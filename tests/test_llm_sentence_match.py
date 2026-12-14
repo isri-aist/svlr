@@ -13,14 +13,12 @@ import pytest
 from scripts.llm_sentence_match import (
     Vocabulary,
     build_vocabulary,
-    canonical_phrase,
     canonical_tokens,
     normalize_text,
     phrases_match,
     plans_match,
     split_position_suffix,
 )
-
 
 NUMBERCARD_PROMPT = """Rules:
 - Use only action names listed in the prompt.

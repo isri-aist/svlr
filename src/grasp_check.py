@@ -9,7 +9,7 @@ the width: a thin object leaves the fingers almost closed but stopped on it.
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 GripperState = dict
 
@@ -25,7 +25,7 @@ MOVING = "moving"
 UNKNOWN = "unknown"
 
 
-def evaluate_grasp(state: Optional[GripperState]) -> str:
+def evaluate_grasp(state: GripperState | None) -> str:
     """Classify a gripper state read after a close command."""
     if not isinstance(state, dict):
         return UNKNOWN
@@ -43,12 +43,12 @@ def evaluate_grasp(state: Optional[GripperState]) -> str:
 
 
 def read_grasp(
-    get_state: Optional[Callable[[], Optional[GripperState]]],
+    get_state: Callable[[], GripperState | None] | None,
     *,
     attempts: int = 10,
     delay_s: float = 0.2,
     sleep: Callable[[float], None] = time.sleep,
-) -> tuple[str, Optional[GripperState]]:
+) -> tuple[str, GripperState | None]:
     """Read the gripper until it stops moving.
 
     Returns ``(UNKNOWN, None)`` when there is no provider or it returns nothing,
@@ -68,7 +68,7 @@ def read_grasp(
     return MOVING, state
 
 
-def width_text(state: Optional[GripperState]) -> str:
+def width_text(state: GripperState | None) -> str:
     """Human-readable gripper position for log messages."""
     if not isinstance(state, dict) or state.get("position") is None:
         return "unknown position"

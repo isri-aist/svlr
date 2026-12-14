@@ -18,10 +18,11 @@ import json
 import os
 import re
 import sys
+from collections.abc import Iterable
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import numpy as np
 import requests

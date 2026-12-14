@@ -15,10 +15,9 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import cv2
 import gradio as gr
 import numpy as np
+from transformers import logging
 
 from control_loop import ControlLoop
-
-from transformers import logging
 
 logging.set_verbosity_error()
 
@@ -1464,12 +1463,12 @@ class SVLR:
 
         # Keep the argparse object visible to downstream code without changing
         # perception/control logic in this PR.
-        setattr(self.args, "color_image_bgr", self.camera_frame)
-        setattr(self.args, "depth_image_m", self.depth_image_m)
-        setattr(self.args, "depth_frame", self.depth_frame)
-        setattr(self.args, "camera_intrinsics", self.camera_intrinsics)
-        setattr(self.args, "camera_world_xyz_image_m", self.camera_world_xyz_image_m)
-        setattr(self.args, "camera_control_metadata", self.camera_control_metadata)
+        self.args.color_image_bgr = self.camera_frame
+        self.args.depth_image_m = self.depth_image_m
+        self.args.depth_frame = self.depth_frame
+        self.args.camera_intrinsics = self.camera_intrinsics
+        self.args.camera_world_xyz_image_m = self.camera_world_xyz_image_m
+        self.args.camera_control_metadata = self.camera_control_metadata
 
     def _simulation_depth_available(self):
         """True when the replayed simulation frame carries a usable depth map.

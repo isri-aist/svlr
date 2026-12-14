@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
-from io import BytesIO
 import json
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from io import BytesIO
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -13,7 +14,6 @@ from PIL import Image
 from src.perception_assignment import VisualReferenceParser
 from src.perception_geometry import bbox_area, centroid_and_bbox, masked_mean_rgb
 from src.vlm import VLM
-
 
 COLOR_REQUIRED_CLASSES = {"cube", "pad", "mat"}
 REJECTED_REGION_LABELS = {
@@ -591,7 +591,9 @@ def classify_candidate_batch(
     )
 
     accepted = []
-    for index, (label, candidate) in enumerate(zip(labels, candidates), start=1):
+    for index, (label, candidate) in enumerate(
+        zip(labels, candidates, strict=False), start=1
+    ):
         rejected = str(label).strip().lower() in REJECTED_REGION_LABELS
         candidate.metadata["candidate_vlm_refinement"] = {
             "candidate_index": index,
@@ -675,7 +677,9 @@ def classify_candidate_batch_with_context(
     )
 
     accepted = []
-    for index, (label, candidate) in enumerate(zip(audit_labels, candidates), start=1):
+    for index, (label, candidate) in enumerate(
+        zip(audit_labels, candidates, strict=False), start=1
+    ):
         candidate.metadata["candidate_vlm_isolated"] = dict(
             candidate.metadata.get("candidate_vlm_refinement") or {}
         )

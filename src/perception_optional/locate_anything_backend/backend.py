@@ -3,8 +3,9 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections.abc import Iterable
 from io import BytesIO
-from typing import Any, Iterable
+from typing import Any
 
 import numpy as np
 import requests
@@ -250,7 +251,7 @@ class LocateAnythingBackend:
             return
         boxes = [det["bbox"] for det in detections]
         masks = self._masks_from_boxes(image_pil, boxes)
-        for det, mask in zip(detections, masks):
+        for det, mask in zip(detections, masks, strict=False):
             det["mask"] = mask
 
     def _masks_from_boxes(

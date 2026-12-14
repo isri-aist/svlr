@@ -1,18 +1,18 @@
+import argparse
+
+import torch
+
+from src.action import ActionManager
+from src.action_retry import run_llm_with_retry
+from src.entity import Entity
 from src.llm import LLM
 from src.perception import Perception
 from src.perception_backends import resolve_segmentation_backend
-from src.vlm import VLM
 from src.prompt_generator import PromptGenerator
-from src.action import ActionManager
-from src.action_retry import run_llm_with_retry
+from src.vlm import VLM
 from src.world_memory import WorldMemory
 from tools.read_json import read_robot_json
 from tools.robot_tool import RobotCamera
-from src.entity import Entity
-from typing import List
-
-import argparse
-import torch
 
 
 class ControlLoop:
@@ -291,7 +291,7 @@ class ControlLoop:
             frame_with_masks_and_centers,
         )
 
-    def language_run(self, user_input, environment_description_list: List[Entity]):
+    def language_run(self, user_input, environment_description_list: list[Entity]):
         prompt = self.prompt_generator.run(user_input, environment_description_list)
         # Initialize the LLM model
         print("Starting LLM")
@@ -333,7 +333,7 @@ class ControlLoop:
         return self.get_actions(), llm_output
 
     def sync_environment_positions_from_memory(
-        self, environment_description_list: List[Entity]
+        self, environment_description_list: list[Entity]
     ):
         """Apply completed robot-side poses before a no-VLM continuation round."""
         for entity in environment_description_list or []:
@@ -346,7 +346,7 @@ class ControlLoop:
     def action_run(
         self,
         llm_output: str,
-        environment_description_list: List[Entity],
+        environment_description_list: list[Entity],
         clear_notifications: bool = True,
     ):
         self.action.run(
@@ -380,7 +380,7 @@ class ControlLoop:
         self.perception.inference_sessions.clear()
         self.perception.local_frame_idx.clear()
 
-    def action_tracking(self, environment_description_list: List[Entity]):
+    def action_tracking(self, environment_description_list: list[Entity]):
         return self.action.action_tracking(environment_description_list)
 
     def get_current_action(self):
@@ -404,7 +404,7 @@ class ControlLoop:
             self.action.robot_action_class.current_action_step,
         )
 
-    def set_robot_pose(self, pose: List[float]):
+    def set_robot_pose(self, pose: list[float]):
         self.perception.robot_camera.robot_last_pose = pose
 
     def get_readable_actions(self):

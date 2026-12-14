@@ -5,8 +5,8 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
-from pydantic import BaseModel
 from PIL import Image
+from pydantic import BaseModel
 
 from src.perception_optional.sam3_backend.backend import SAM3Backend
 

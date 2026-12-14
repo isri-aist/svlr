@@ -21,7 +21,6 @@ from src.prompt_generator import PromptGenerator
 from src.world_memory import WorldMemory
 from tools.read_json import read_robot_json
 
-
 ROBOT_INFO = read_robot_json("RMBENCH")
 
 
@@ -352,7 +351,7 @@ def test_build_entities_returns_independent_objects(rearrange_scene):
     first = rearrange_scene.build_entities()
     second = rearrange_scene.build_entities()
     assert [e.name for e in first] == [e.name for e in second]
-    assert all(a is not b for a, b in zip(first, second))
+    assert all(a is not b for a, b in zip(first, second, strict=False))
 
     # Two replays must not see each other's planned moves.
     first[0].robot_frame_pos = [9.0, 9.0, 9.0]
