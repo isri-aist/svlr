@@ -1,10 +1,11 @@
+This repository is a separate project based on [bastien-muraccioli/svlr](https://github.com/bastien-muraccioli/svlr), the original SVLR implementation.
+
 # SVLR: Scalable, Training-Free Visual Language Robotics: a modular multi-model framework for consumer-grade GPUs
 
 [![arXiv](https://img.shields.io/badge/arXiv--df2a2a.svg?style=for-the-badge)](https://arxiv.org/abs/2502.01071)
 [![Python](https://img.shields.io/badge/python-3.10-blue?style=for-the-badge)](https://www.python.org)
-[![License](https://img.shields.io/github/license/TRI-ML/prismatic-vlms?style=for-the-badge)](LICENSE)
 
-[**Installation**](#installation) | [**Getting Started**](#getting-started) | [**SVLR + RMBench Quickstart**](README_SVLR_RMBENCH_QUICKSTART.md) | [**How to add a new robot and new actions**](#how-to-add-a-new-robot-and-new-actions) | [**How to add new AI models**](#how-to-add-new-ai-models) | [**Project Website**](https://scalable-visual-language-robotics.github.io/) | [**Citation**](#citation)
+[**Installation**](#installation) | [**Getting Started**](#getting-started) | [**SVLR + RMBench Quickstart**](README_SVLR_RMBENCH_QUICKSTART.md) | [**Robot profiles**](#robot-profiles) | [**Adding a robot**](docs/adding-a-robot.md) | [**How to add new AI models**](#how-to-add-new-ai-models) | [**Project Website**](https://scalable-visual-language-robotics.github.io/) | [**Citation**](#citation)
 
 
 <hr style="border: 2px solid gray;"></hr>
@@ -22,6 +23,20 @@ A modular framework for controlling robots using visual and language inputs, bas
 
 Utilizes a Visual Language Model (VLM), zero-shot image segmentation, a Large Language Model (LLM), and a sentence similarity model to process images and instructions.
 
+## Robot profiles
+
+A **robot profile** is everything specific to one arm + gripper + camera combination. On the SVLR side it is a robot JSON, an Actions class and action prompt files in `actions/`; select it with `--robot_name`. To write your own, see [Adding a robot](docs/adding-a-robot.md).
+
+| `--robot_name` | Setup | Status |
+| --- | --- | --- |
+| `UR7e` (default) | UR7e + Robotiq gripper + wrist RealSense, driven through [mc_svlr](https://github.com/isri-aist/mc_svlr) | Tested on hardware. The **example robot profile**. |
+| `PANDA` | Franka Panda + RealSense, through `webserver/pixi_panda_ros2` | Unmaintained / community |
+| `SO100` | SO-ARM100, through `lerobot_webserver.py` | Unmaintained / community |
+| `UR10` | UR10 + Robotiq 2F-140 | Unmaintained / community |
+| `RMBENCH` | RMBench (SAPIEN simulation), see the [RMBench quickstart](README_SVLR_RMBENCH_QUICKSTART.md) | Unmaintained / community |
+
+Only the example robot profile has been tested on hardware for this release. The others are kept as starting points and may need fixes.
+
 ## Installation
 ```bash
 # Install PyTorch. Below is a sample command to do this, but you should check the following link
@@ -30,7 +45,7 @@ Utilizes a Visual Language Model (VLM), zero-shot image segmentation, a Large La
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 
 # Clone and install the slvr repo
-git clone https://github.com/bastien-muraccioli/svlr.git
+git clone https://github.com/isri-aist/svlr.git
 cd svlr
 pip install -r requirements.txt
 ```
@@ -375,7 +390,8 @@ Below is a list of arguments you can use when running `main.py` to control the r
 
 High-level overview of repository/project file-tree:
 
-+ `actions/` - JSON files describing the robots and their associated actions programs files.
++ `actions/` - robot profiles: robot JSON files, Actions classes and action prompt files.
++ `docs/` - guides, such as [Adding a robot](docs/adding-a-robot.md).
 + `pictures/` - camera images, generated plot and segmentation predictions.
 + `src/` - main source code for the SVLR framework.
 + `tools/` - tools for the SVLR framework.
@@ -384,76 +400,12 @@ High-level overview of repository/project file-tree:
 + `llm_prompt.json` - JSON file with the LLM prompt sytem templates.
 + `main.py` - main file to run the SVLR framework.
 + `requirements.txt` - Python dependencies.
-+ `LICENSE` - All code is made available under the MIT License.
 + `README.md` - You are here!
 
 ---
 
 ## How to add a new robot and new actions
-In this section, we will explain how to add a new robot and new actions to the SVLR framework.
-
-### Add a new robot
-1. Create a new JSON file in the `actions/` folder, named {robot_name}_action.json.
-2. Add the robot description in the JSON file, following the existing format.
-``` json
-{
-    "robot_name": "robot's name",
-    "description": "robot's description",
-    "init_pose": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "eye_to_hand": {
-        "dx": 0.0,
-        "dy": 0.0,
-        "depth": 0.0
-    },
-}
-```
-3. You can also add more components that can be used in the actions. For example, we had the open and close gripper values in the UR10_action.json file like this:
-``` json
-{
-  "gripper": {
-     "open": 30,
-     "close": 220
-   },
-}
-```
-4. Your robotic controller will need to receive the actions generated by the SVLR framework. The SVLR framework sends a list of what your actions return. Whatever, we recommend you to return a list of dict with the robot control information. It the case of the UR10, we return the end effector position and the gripper value as the following:
-``` python
-[
-  {
-    "end_effector": [x, y, z, rx, ry, rz],
-    "gripper": gripper_value
-  },
-]
-```
-These information are sent to the robot controller by socket, you will need to specify the address and the port of your controller with the --server and --port arguments when running the main.py file.
-
-### Add new actions
-To add a new action to the SVLR framework, you need to modify the robot_action.json file and create a new Python file in the `actions/` folder.
-
-It's important to notice that the action described in the json file will be used by the LLM to fulfill the user's request, more the description is clear, more the LLM will be able to understand what your action is doing.
-
-Also, in the current implementation of SVLR, the parameters can only be the objects detected in the image. The LLM will generate the action with the detected objects names in the image, but your action program will receive the position of these objects, in the end effector coordinates, to execute the action.
-We recommend you to explore the UR10 files to understand this process.
-
-1. In your robot_action.json file, add the new actions with the following format:
-``` json
-{
-    "actions":
-  [
-    {
-    "name": "action_name",
-    "program": "{robot_name}_{program_name}",
-    "description": "action description",
-    "parameters": [{
-      "type": "type",
-      "description": "[parameter description]",
-      "required": true
-      }]
-    },
-  ]
-}
-```
-2. Create a new Python file in the `actions/` folder, named {robot_name}_{program_name}.py. This file will contain the program for the action. You only need to return a list with the content that required your controller (e.g. With the UR10, we need to return a list of dict with the positions of the end effector and gripper values). The list is needed to let the framework execute multiple actions in a row.
+See [Adding a robot](docs/adding-a-robot.md). It covers the robot JSON, the Actions class, the camera calibration (`eye_in_hand`), the action prompt files, and how to add an action.
 
 ## How to add new AI models
 By default, the SVLR framework uses the following models from HuggingFace:
