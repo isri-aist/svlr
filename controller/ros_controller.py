@@ -26,7 +26,7 @@ class RosRobotController(Node, RobotController):
         camera_topic="/camera/camera/image_raw",
         camera_points_topic="/camera/camera/depth/color/points",
         robot_pose_topic="/current_pose",
-        robot_name="UR10",
+        robot_name="UR7e",
         camera_device="/dev/video0",
         camera_width=640,
         camera_height=480,

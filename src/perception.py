@@ -225,13 +225,8 @@ class Perception:
         self.segmentation_use_vlm_image = bool(segmentation_use_vlm_image)
         self.debug_input_image_dir = str(debug_input_image_dir or "").strip()
         self._debug_input_image_counter = 0
-        default_labo_dir = (
-            Path(__file__).resolve().parent.parent
-            / "diagnostics"
-            / "perception_lab"
-        )
         self.perception_labo_dir = Path(
-            perception_labo_dir or default_labo_dir
+            perception_labo_dir or "/tmp/svlr_perception_lab"
         ).expanduser()
         self._labo_capture_enabled = False
         self._labo_context: dict = {}

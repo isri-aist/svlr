@@ -235,14 +235,14 @@ Then run SVLR on the client machine:
 ```bash
 python main.py \
   --robot_name SO100 \
-  --http_server 192.168.0.100 \
+  --http_server <robot-ip> \
   --port 8000
 ```
 
 By default, the webserver controller reads frames from:
 
 ```text
-http://192.168.0.100:8000/camera/rgbd
+http://<robot-ip>:8000/camera/rgbd
 ```
 
 You can also explicitly provide another RGB-D endpoint:
@@ -250,9 +250,9 @@ You can also explicitly provide another RGB-D endpoint:
 ```bash
 python main.py \
   --robot_name SO100 \
-  --http_server 192.168.0.100 \
+  --http_server <robot-ip> \
   --port 8000 \
-  --remote_rgbd_server http://192.168.0.100:8000/camera/rgbd
+  --remote_rgbd_server http://<robot-ip>:8000/camera/rgbd
 ```
 
 Use the webserver controller for robot commands, but force camera frames to come from a local USB camera on the SVLR client machine:
@@ -260,7 +260,7 @@ Use the webserver controller for robot commands, but force camera frames to come
 ```bash
 python main.py \
   --robot_name SO100 \
-  --http_server 192.168.0.100 \
+  --http_server <robot-ip> \
   --port 8000 \
   --use_camera_without_ros \
   --camera_device /dev/video0
@@ -271,7 +271,7 @@ Use the webserver controller with a local Intel RealSense RGB-D camera on the SV
 ```bash
 python main.py \
   --robot_name SO100 \
-  --http_server 192.168.0.100 \
+  --http_server <robot-ip> \
   --port 8000 \
   --use_camera_without_ros \
   --use_depth_camera
@@ -301,8 +301,8 @@ python -m compileall \
 Check a webserver camera endpoint:
 
 ```bash
-curl http://192.168.0.100:8000/status
-curl http://192.168.0.100:8000/camera/rgbd > /tmp/rgbd.json
+curl http://<robot-ip>:8000/status
+curl http://<robot-ip>:8000/camera/rgbd > /tmp/rgbd.json
 ```
 
 Inspect the returned camera payload:
@@ -326,7 +326,7 @@ For local Intel RealSense cameras, install `pyrealsense2` in the environment whe
 Below is a list of arguments you can use when running `main.py` to control the robot:
 
 - **Robot and Server Information:**
-  - `--robot_name` (`str`, default: `"UR10"`): Specifies the name of the robot.
+  - `--robot_name` (`str`, default: `"UR7e"`): Specifies the name of the robot.
   - `--server` (`str`, default: `'127.0.0.1'`): Sets the robot server's IP address.
   - `--port` (`int`, default: `65500`): Defines the port number for the robot server.
   - `--buffer` (`int`, default: `1024`): Determines the buffer size for the server.

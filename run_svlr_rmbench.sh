@@ -46,6 +46,8 @@ if command -v fuser >/dev/null 2>&1 && fuser -s "${GRADIO_PORT}/tcp"; then
   exit 1
 fi
 
+cd -- "$SCRIPT_DIR"
+
 # Unbuffered stdout is part of the validation trace contract: tee must retain
 # the final raw VLM/LLM output even when the long-lived server is stopped after
 # RMBench has emitted its verdict.

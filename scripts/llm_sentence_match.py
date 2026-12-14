@@ -26,7 +26,7 @@ refuses "center of the four blue pads" as an unresolved parameter. Use
 to be judged by what the robot would actually do; this module is the lighter
 option that needs no torch and no scene reconstruction.
 
-Deliberately stdlib-only, like scripts/eval_ollama_llm_json_match.py.
+Deliberately stdlib-only.
 """
 
 from __future__ import annotations

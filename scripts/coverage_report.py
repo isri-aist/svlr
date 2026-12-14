@@ -35,8 +35,8 @@ REPORT_DIR = REPO_ROOT / "coverage_reports"
 
 # Directories holding first-party code. Coverage only auto-discovers unexecuted
 # modules inside importable packages, so the ones without an __init__.py
-# (scripts/, diagnostics/, webserver/) are enumerated here instead.
-FIRST_PARTY_DIRS = ("src", "actions", "controller", "tools", "scripts", "diagnostics", "webserver")
+# (scripts/, webserver/) are enumerated here instead.
+FIRST_PARTY_DIRS = ("src", "actions", "controller", "tools", "scripts", "webserver")
 SKIPPED_DIR_NAMES = {"__pycache__", ".git", ".pixi", "third_party", "benchmark", "vendor", "tests"}
 SKIPPED_FILE_NAMES = {"conftest.py"}
 

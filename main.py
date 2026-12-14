@@ -1951,7 +1951,7 @@ def parser_args():
     parser = argparse.ArgumentParser(description="Run the SVLR control loop")
 
     parser.add_argument(
-        "--robot_name", type=str, default="UR10", help="Name of the robot"
+        "--robot_name", type=str, default="UR7e", help="Name of the robot"
     )
 
     # ROS topics
@@ -1995,7 +1995,7 @@ def parser_args():
         default=os.environ.get("SVLR_REMOTE_RGBD_SERVER", ""),
         help=(
             "Optional RGB-D REST endpoint, for example "
-            "http://192.168.0.100:8000/camera/rgbd. WebRobotController uses "
+            "http://<robot-ip>:8000/camera/rgbd. WebRobotController uses "
             "the robot web server /camera/rgbd endpoint by default when running "
             "with --http_server."
         ),
@@ -2346,16 +2346,7 @@ def parser_args():
     parser.add_argument(
         "--perception-labo-dir",
         type=str,
-        default=os.environ.get(
-            "SVLR_PERCEPTION_LABO_DIR",
-            str(
-                os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    "diagnostics",
-                    "perception_lab",
-                )
-            ),
-        ),
+        default=os.environ.get("SVLR_PERCEPTION_LABO_DIR", "/tmp/svlr_perception_lab"),
         help=(
             "Root directory for opt-in per-episode RMBench perception captures. "
             "Capture is enabled remotely by RMBench --save_image_labo."

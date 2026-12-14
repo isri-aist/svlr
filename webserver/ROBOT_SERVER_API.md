@@ -20,7 +20,7 @@ Known implementations of this API:
 ## Connecting SVLR to a server
 
 ```bash
-pixi run python main.py --robot_name PANDA --http_server 192.168.0.100 --port 65500
+pixi run python main.py --robot_name PANDA --http_server <robot-ip> --port 65500
 ```
 
 `--http_server` + `--port` form the base URL (`http://<host>:<port>`). Every endpoint

@@ -3,16 +3,18 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: run_svlr_and_rmbench.sh <task_name>
+Usage: run_svlr_and_rmbench.sh <task_name> [svlr_args...]
 
-Start the matching SVLR task launcher and RMBench evaluation together.
+Start SVLR (run_svlr_rmbench.sh) and the RMBench evaluation of <task_name>
+together. Extra arguments are passed to SVLR after the defaults
+(--no-llm-thinking --no-enable-candidate-vlm-refinement), so they override them.
 
 Examples:
   ./run_svlr_and_rmbench.sh swap_blocks
   EPISODE_NUM=10 ./run_svlr_and_rmbench.sh cover_blocks
-  RMBENCH_ROOT="$HOME/RMBench_SVLR" \
-    SVLR_RMBENCH_MAX_CYCLES=4 \
-    ./run_svlr_and_rmbench.sh blocks_ranking_try
+  ./run_svlr_and_rmbench.sh rearrange_blocks --enable-candidate-vlm-refinement
+  SVLR_RMBENCH_MAX_CYCLES=4 \
+    ./run_svlr_and_rmbench.sh blocks_ranking_try --enable-vlm-known-object-context
 
 Optional environment variables:
   RMBENCH_ROOT                 RMBench checkout to execute
@@ -22,6 +24,9 @@ Optional environment variables:
   EPISODE_NUM                  Number of episodes (default: 1).
   RENDER_FREQ                  RMBench render frequency (default: 1).
   RMBENCH_PYTHON               Optional preinstalled RMBench Python interpreter.
+  SVLR_ROBOT_PORT              Simulated robot port (default: 65500).
+  SVLR_GRADIO_PORT             SVLR Gradio port (default: 7860). Give each
+                               parallel run its own pair of ports.
   SIM_HOME_CONTROLLED          Pre-VLM xyz/quaternion/gripper home pose
                                (default: 0,-0.15,1.4,0.5,-0.5,0.5,0.5,1.0).
   SVLR_RMBENCH_MAX_CYCLES      VLM/LLM/action cycles per episode.
@@ -37,25 +42,23 @@ Optional environment variables:
 EOF
 }
 
-if [[ $# -ne 1 ]]; then
+if [[ $# -lt 1 ]]; then
   usage >&2
   exit 2
 fi
 
 TASK_NAME="$1"
+shift
+SVLR_ARGS=(--no-llm-thinking --no-enable-candidate-vlm-refinement "$@")
 if [[ ! "$TASK_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
   echo "Invalid task name: $TASK_NAME" >&2
   exit 2
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-SVLR_LAUNCHER="$SCRIPT_DIR/run_svlr_${TASK_NAME}.sh"
-
-if [[ ! -f "$SVLR_LAUNCHER" ]]; then
-  echo "No SVLR launcher found for task '$TASK_NAME'." >&2
-  echo "Expected: $SVLR_LAUNCHER" >&2
-  exit 2
-fi
+SVLR_LAUNCHER="$SCRIPT_DIR/run_svlr_rmbench.sh"
+export SVLR_INSTANCE_ID="${SVLR_INSTANCE_ID:-$TASK_NAME}"
+export SVLR_DEBUG_BBOX="${SVLR_DEBUG_BBOX:-1}"
 
 RMBENCH_ROOT="${RMBENCH_ROOT:-$SCRIPT_DIR/benchmark/RMBENCH}"
 if [[ ! -d "$RMBENCH_ROOT" ]]; then
@@ -78,31 +81,16 @@ do
   fi
 done
 
-# Launchers declare ports either literally ("7864") or as an overridable
-# default ("${SVLR_GRADIO_PORT:-7864}"); accept both spellings.
-read_launcher_port() {
-  local var_name="$1"
-  local pattern='^export '"$var_name"'="(\$\{'"$var_name"':-)?([0-9]+)\}?"$'
-  sed -nE "s/$pattern/\2/p" "$SVLR_LAUNCHER" | head -n 1
-}
-
-GRADIO_PORT="${SVLR_GRADIO_PORT:-}"
-if [[ -z "$GRADIO_PORT" ]]; then
-  GRADIO_PORT="$(read_launcher_port SVLR_GRADIO_PORT)"
-fi
-if [[ ! "$GRADIO_PORT" =~ ^[0-9]+$ ]]; then
-  echo "Could not read SVLR_GRADIO_PORT from $SVLR_LAUNCHER" >&2
-  exit 2
-fi
-
-ROBOT_PORT="${SVLR_ROBOT_PORT:-}"
-if [[ -z "$ROBOT_PORT" ]]; then
-  ROBOT_PORT="$(read_launcher_port SVLR_ROBOT_PORT)"
-fi
-if [[ ! "$ROBOT_PORT" =~ ^[0-9]+$ ]]; then
-  echo "Could not read SVLR_ROBOT_PORT from $SVLR_LAUNCHER" >&2
-  exit 2
-fi
+export SVLR_GRADIO_PORT="${SVLR_GRADIO_PORT:-7860}"
+export SVLR_ROBOT_PORT="${SVLR_ROBOT_PORT:-65500}"
+GRADIO_PORT="$SVLR_GRADIO_PORT"
+ROBOT_PORT="$SVLR_ROBOT_PORT"
+for port in "$GRADIO_PORT" "$ROBOT_PORT"; do
+  if [[ ! "$port" =~ ^[0-9]+$ ]]; then
+    echo "SVLR_GRADIO_PORT and SVLR_ROBOT_PORT must be port numbers." >&2
+    exit 2
+  fi
+done
 
 RMBENCH_SEED="${RMBENCH_SEED:-0}"
 RMBENCH_TASK_CONFIG="${RMBENCH_TASK_CONFIG:-demo_clean_franka}"
@@ -193,7 +181,7 @@ RMBENCH_COMMAND=(
 )
 
 echo "[unified launcher] task=$TASK_NAME"
-echo "[unified launcher] SVLR=$SVLR_LAUNCHER"
+echo "[unified launcher] SVLR=$SVLR_LAUNCHER ${SVLR_ARGS[*]}"
 echo "[unified launcher] RMBench=$RMBENCH_ROOT"
 echo "[unified launcher] evaluator=$RMBENCH_EVALUATOR"
 echo "[unified launcher] sim_port=$ROBOT_PORT seed=$RMBENCH_SEED episodes=$EPISODE_COUNT"
@@ -319,14 +307,15 @@ if command -v setsid >/dev/null 2>&1; then
   setsid bash -c '
     svlr_launcher="$1"
     log_file="$2"
-    bash "$svlr_launcher" \
+    shift 2
+    bash "$svlr_launcher" "$@" \
       > >(sed -u "s/^/[SVLR] /" | tee -a "$log_file") \
       2> >(sed -u "s/^/[SVLR] /" | tee -a "$log_file" >&2)
-  ' bash "$SVLR_LAUNCHER" "$SVLR_LOG" &
+  ' bash "$SVLR_LAUNCHER" "$SVLR_LOG" "${SVLR_ARGS[@]}" &
   SVLR_PID=$!
   SVLR_PROCESS_GROUP=true
 else
-  bash "$SVLR_LAUNCHER" \
+  bash "$SVLR_LAUNCHER" "${SVLR_ARGS[@]}" \
     > >(sed -u "s/^/[SVLR] /" | tee -a "$SVLR_LOG") \
     2> >(sed -u "s/^/[SVLR] /" | tee -a "$SVLR_LOG" >&2) &
   SVLR_PID=$!

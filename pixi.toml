@@ -22,8 +22,10 @@ test = "python -m pytest"
 coverage-report = "python scripts/coverage_report.py"
 coverage-erase = "python -m coverage erase --rcfile=.coveragerc"
 
-run-svlr = "bash run_svlr_latest.sh"
+run-svlr = "bash run_svlr_ur_rtde.sh"
 run-svlr-panda = "bash run_svlr_panda.sh"
+run-svlr-so100 = "bash run_svlr_so100.sh"
+run-svlr-ur10 = "bash run_svlr_ur10.sh"
 run-rmbench = "cd benchmark/RMBENCH && pixi run -e svlr bash run_rmbench.sh"
 
 [dependencies]

@@ -182,6 +182,12 @@ def test_voice_without_audio_does_not_transcribe():
     assert instance.speech_transcriber.paths == []
 
 
+def test_robot_name_defaults_to_ur7e(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["main.py", "--simulation"])
+
+    assert parser_args().robot_name == "UR7e"
+
+
 def test_voice_flags_default_to_off(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["main.py", "--simulation"])
     args = parser_args()

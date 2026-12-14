@@ -569,35 +569,3 @@ def test_press_plan_matches_by_alias(buttons):
     ]
     assert plans_match(actual, expected, buttons)
     assert not plans_match(list(reversed(actual)), expected, buttons)
-
-
-# --------------------------------------------------------------------------
-# Wiring into the Ollama eval
-# --------------------------------------------------------------------------
-
-
-def test_eval_script_sentence_mode_classifies_matches():
-    """--match-mode sentence routes through this module; exact mode does not."""
-
-    from scripts.eval_ollama_llm_json_match import compare_answers_by_mode
-
-    wrong = [dict(step) for step in COVER_ACTUAL_PLAN]
-    wrong[0] = {"action": "pick_and_place", "parameters": ["middle numbercard", "blue cube"]}
-
-    def classify(mode, actual):
-        return compare_answers_by_mode(
-            mode,
-            actual_json=actual,
-            expected_json=COVER_EXPECTED_PLAN,
-            prompt_text=NUMBERCARD_PROMPT,
-            expected_text="",
-            actual_text="",
-            replay=None,
-        ).kind
-
-    assert classify("sentence", COVER_EXPECTED_PLAN) == "exact"
-    assert classify("sentence", COVER_ACTUAL_PLAN) == "sentence"
-    assert classify("sentence", wrong) == ""
-    # --match-mode exact accepts nothing but byte-identical JSON.
-    assert classify("exact", COVER_EXPECTED_PLAN) == "exact"
-    assert classify("exact", COVER_ACTUAL_PLAN) == ""

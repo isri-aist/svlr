@@ -30,7 +30,7 @@ implementation, not just this one:
 
 ```bash
 pixi run smoke                                              # the noop server
-python smoke_test.py --base-url http://192.168.0.100:65500  # your robot server
+python smoke_test.py --base-url http://<robot-ip>:65500  # your robot server
 ```
 
 ```

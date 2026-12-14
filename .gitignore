@@ -19,21 +19,10 @@ CODEX*
 Codex*
 codex*
 
-# Generated debug and perception-lab outputs
+# Generated debug outputs
 /manual_logs/
 /debug_images/
 /pictures/plot.png
-/diagnostics/perception_lab/*/
-!/diagnostics/perception_lab/prompts/
-!/diagnostics/perception_lab/prompts/**
-!/diagnostics/perception_lab/tools/
-!/diagnostics/perception_lab/tools/*.py
-!/diagnostics/perception_lab/tests/
-!/diagnostics/perception_lab/tests/*.py
-!/diagnostics/perception_lab/reports/
-!/diagnostics/perception_lab/reports/*.md
-!/diagnostics/perception_lab/reports/*.csv
-!/diagnostics/perception_lab/README_3D.md
 # pixi environments
 .pixi/*
 !.pixi/config.toml

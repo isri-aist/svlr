@@ -165,6 +165,6 @@ def main(output: Path):
 
 if __name__ == "__main__":
     destination = Path(
-        sys.argv[1] if len(sys.argv) > 1 else "diagnostics/perspective_pose.png"
+        sys.argv[1] if len(sys.argv) > 1 else "/tmp/svlr_perspective_pose.png"
     )
     raise SystemExit(0 if main(destination) else 1)

@@ -27,7 +27,7 @@ Initialize the bundled RMBench submodule, then choose the maximum number of
 closed-loop cycles for each episode:
 
 ```bash
-cd ~/SVLR_yaw_default_minimal
+cd <svlr-checkout>
 git submodule update --init --recursive
 SVLR_RMBENCH_MAX_CYCLES=4 \
 ./run_svlr_and_rmbench.sh blocks_ranking_try
@@ -37,7 +37,7 @@ The launcher uses `benchmark/RMBENCH` by default. During RMBench development,
 an explicit matching checkout can be selected without changing the submodule:
 
 ```bash
-RMBENCH_ROOT="$HOME/RMBench_SVLR" \
+RMBENCH_ROOT="<rmbench-checkout>" \
 SVLR_RMBENCH_MAX_CYCLES=4 \
 ./run_svlr_and_rmbench.sh blocks_ranking_try
 ```
@@ -56,17 +56,17 @@ The SVLR repository pins the compatible RMBench commit as the
 `benchmark/RMBENCH` submodule. Clone and initialize it with:
 
 ```bash
-git clone --recurse-submodules <svlr-repository-url> ~/SVLR_yaw_default_minimal
+git clone --recurse-submodules <svlr-repository-url> <svlr-checkout>
 ```
 
-`~/RMBench_SVLR` is the sibling development checkout used to create RMBench
+`<rmbench-checkout>` is a sibling development checkout used to create RMBench
 commits. At runtime it is optional: the bundled submodule and the sibling must
 resolve to the same commit.
 
 If the repository was cloned without submodules:
 
 ```bash
-cd ~/SVLR_yaw_default_minimal
+cd <svlr-checkout>
 git submodule update --init --recursive
 ```
 
@@ -76,7 +76,7 @@ On a fresh machine, initialize the submodules, then set up SVLR from inside the
 Python/conda environment that will run SVLR:
 
 ```bash
-cd ~/SVLR_yaw_default_minimal
+cd <svlr-checkout>
 git submodule update --init --recursive
 conda activate SVLR
 bash scripts/setup_rmbench_bridge.sh
@@ -85,7 +85,7 @@ bash scripts/setup_rmbench_bridge.sh
 Set up the bundled RMBench checkout:
 
 ```bash
-cd ~/SVLR_yaw_default_minimal/benchmark/RMBENCH
+cd <svlr-checkout>/benchmark/RMBENCH
 bash script/setup_svlr_bridge.sh
 ```
 
@@ -116,9 +116,7 @@ RMBench needs:
 The setup script installs this automatically. Manual setup is:
 
 ```bash
-cd ~/Documents
-git clone https://github.com/IDEA-Research/Grounded-SAM-2.git
-cd Grounded-SAM-2
+cd <svlr-checkout>/third_party/Grounded-SAM-2
 
 pip install -e .
 pip install --no-build-isolation -e grounding_dino
@@ -132,8 +130,8 @@ bash download_ckpts.sh
 Expected default files:
 
 ```text
-~/Documents/Grounded-SAM-2/checkpoints/sam2.1_hiera_large.pt
-~/Documents/Grounded-SAM-2/gdino_checkpoints/groundingdino_swint_ogc.pth
+third_party/Grounded-SAM-2/checkpoints/sam2.1_hiera_large.pt
+third_party/Grounded-SAM-2/gdino_checkpoints/groundingdino_swint_ogc.pth
 ```
 
 ## Ollama Setup
@@ -154,7 +152,7 @@ ollama list
 ## Run The Working Swap Blocks Setup
 
 ```bash
-cd ~/SVLR_yaw_default_minimal
+cd <svlr-checkout>
 conda activate SVLR
 SVLR_RMBENCH_MAX_CYCLES=2 ./run_svlr_and_rmbench.sh swap_blocks
 ```
@@ -270,7 +268,7 @@ still comes from the normal RMBench observation path.
 SVLR syntax/tests:
 
 ```bash
-cd ~/svlr-pr6
+cd <svlr-checkout>
 conda run -n SVLR python -m py_compile main.py control_loop.py src/vlm.py actions/RMBENCH_actions.py
 PYTHONPATH=$PWD conda run -n SVLR pytest -q tests
 ```
@@ -278,6 +276,6 @@ PYTHONPATH=$PWD conda run -n SVLR pytest -q tests
 RMBench syntax:
 
 ```bash
-cd ~/RMBench/RMBench
+cd <svlr-checkout>/benchmark/RMBENCH
 pixi run -e svlr python -m py_compile script/eval_svlr.py policy/SVLR/deploy_policy.py envs/swap_blocks.py
 ```
